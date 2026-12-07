@@ -46,6 +46,11 @@ except ImportError:
     opentelemetry = None
 
 try:
+    import requests
+except ImportError:
+    requests = None
+
+try:
     import opentelemetry.sdk.trace
     import opentelemetry.sdk.trace.export
     import opentelemetry.sdk.trace.export.in_memory_span_exporter
@@ -94,6 +99,7 @@ class TelemetryApp(appier.App):
         self.done.set()
 
     def fail_async(self, **kwargs):
+        self.go.wait(10.0)
         self.done.set()
         raise appier.OperationalError(message="failure")
 
@@ -112,6 +118,7 @@ class TelemetryTest(unittest.TestCase):
     def setUp(self):
         self.app = TelemetryApp()
         self.app.done = threading.Event()
+        self.app.go = threading.Event()
         self._targets = appier.telemetry.TARGETS
         self._tracer = appier.telemetry.TRACER
         self.exporter = None
@@ -417,6 +424,7 @@ class TelemetryTest(unittest.TestCase):
 
         response = self.app.get("/async_fail")
         self.assertEqual(response.code, 200)
+        self.app.go.set()
         self.assertEqual(self.app.done.wait(10.0), True)
 
         for _index in range(100):
@@ -774,11 +782,10 @@ class TelemetryTest(unittest.TestCase):
 
         appier.telemetry.set_targets(["127.0.0.1"])
         try:
-            for client, reuse in (
-                ("legacy", False),
-                ("requests", False),
-                ("requests", True),
-            ):
+            clients = [("legacy", False)]
+            if requests:
+                clients.extend([("requests", False), ("requests", True)])
+            for client, reuse in clients:
                 state.clear()
                 for path in ("/away", "/stay"):
                     url = "http://127.0.0.1:%d%s" % (server_r.server_port, path)
