@@ -40,6 +40,17 @@ class BaseTest(unittest.TestCase):
     def tearDown(self):
         self.app.unload()
 
+    def test_child(self):
+        state = dict(count=0)
+
+        def on_child():
+            state["count"] += 1
+
+        self.app.bind("child", on_child)
+        self.app.child()
+
+        self.assertEqual(state["count"], 1)
+
     def test_route(self):
         state = dict()
 

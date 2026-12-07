@@ -876,6 +876,10 @@ class App(
         # this is done by triggering an update peers request
         self.trigger_bus("update_peers")
 
+        # triggers the child event so that the parts may restore their own
+        # state in the child process (eg: background threads of clients)
+        self.trigger("child")
+
     def command(self, command):
         # prints a small debug message about the command that is going
         # to be handled, with proper PID printing
