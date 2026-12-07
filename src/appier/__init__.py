@@ -65,6 +65,7 @@ from . import settings
 from . import smtp
 from . import storage
 from . import structures
+from . import telemetry
 from . import typesf
 from . import util
 from . import validation

@@ -40,6 +40,29 @@ class BaseTest(unittest.TestCase):
     def tearDown(self):
         self.app.unload()
 
+    def test_route(self):
+        state = dict()
+
+        class RouteApp(appier.App):
+            def routes(self):
+                return [("GET", "/hello/<int:id>", self.hello)]
+
+            def hello(self, id):
+                state["route"] = self.request.route
+                return "hello %d" % id
+
+        app = RouteApp()
+        try:
+            response = app.get("/hello/1")
+            self.assertEqual(response.code, 200)
+            self.assertEqual(response.data, b"hello 1")
+            self.assertEqual(state["route"], "/hello/<int:id>")
+
+            response = app.get("/unknown")
+            self.assertEqual(response.code, 404)
+        finally:
+            app.unload()
+
     def test_locale(self):
         self.app.locales = ("en_us", "pt_pt", "es_es")
         self.app._register_bundle(dict(hello="Hello"), "en_us")

@@ -57,6 +57,22 @@ class RequestTest(unittest.TestCase):
 
         appier.FileSession.close()
 
+    def test_close(self):
+        request = appier.Request("GET", "/")
+
+        self.assertEqual(request.route, None)
+        self.assertEqual(request.span, None)
+        self.assertEqual(request.span_t, None)
+
+        request.route = "/"
+        request.span = appier.telemetry.NOOP_SPAN
+        request.span_t = object()
+        request.close()
+
+        self.assertEqual(request.route, None)
+        self.assertEqual(request.span, None)
+        self.assertEqual(request.span_t, None)
+
     def test_query_s(self):
         request = appier.Request("GET", "/", query="x-message=hello&message=world")
         request.resolve_query_s()

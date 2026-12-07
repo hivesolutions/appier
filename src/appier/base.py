@@ -79,6 +79,7 @@ from . import settings
 from . import observer
 from . import execution
 from . import scheduler
+from . import telemetry
 from . import controller
 from . import structures
 from . import exceptions
@@ -1464,6 +1465,11 @@ class App(
         so that the application behavior remains static.
         """
 
+        # ends the server span of the request in case it's still
+        # open, which happens when an exception is raised outside
+        # of the handling of the request (eg: in serialization)
+        telemetry.end_request(self._request)
+
         # determines if there's a request currently set in
         # context and if that's the case closes the request
         # as this is surely a synchronous call life-cycle
@@ -2006,6 +2012,10 @@ class App(
             item_l = len(route)
             opts_i = route[3] if item_l > 3 else {}
 
+            # sets the template of the matched route in the request, this is a
+            # low cardinality value that identifies the route (eg: telemetry)
+            self.request.route = opts_i.get("base", None)
+
             # tries to retrieve the payload attribute for the current item in case
             # a JSON data value is defined otherwise default to single value (simple
             # message handling)
@@ -2080,7 +2090,8 @@ class App(
                     self.request.context = context
                     self.request.method_i = method_i
                     self.trigger("before_route", method_i, args, kwargs)
-                    return_v = method_i(*args, **kwargs)
+                    with telemetry.span_callable(method_i):
+                        return_v = method_i(*args, **kwargs)
                     self.trigger("after_route", method_i, args, kwargs)
 
             # returns the currently defined return value, for situations where
@@ -2169,6 +2180,11 @@ class App(
         if not self.request.stime:
             self.request.stime = time.time()
 
+        # starts the server span that represents the handling of the
+        # request (continuing the trace of the caller) setting it as the
+        # current span, the span is ended once the response is known
+        telemetry.start_request(self.request)
+
         # runs the "sslify" operation that ensures that proper ssl
         # is defined for the current request, redirecting the request
         # if that's required (no secure connection established)
@@ -2201,6 +2217,10 @@ class App(
         # triggers the event that indicates the ending of the request
         # handling, allows proper decoupling of modules
         self.trigger("after_request")
+
+        # ends the server span of the request, as both the status code
+        # and the size of the response are known at this stage
+        telemetry.end_request(self.request)
 
     def finally_request(self):
         # sets the end time for the handling of the request as

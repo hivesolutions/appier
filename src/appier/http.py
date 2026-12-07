@@ -51,6 +51,7 @@ from . import common
 from . import legacy
 from . import typesf
 from . import config
+from . import telemetry
 from . import exceptions
 from . import structures
 
@@ -699,10 +700,26 @@ def _resolve(*args, **kwargs):
     # current client and then runs it, retrieve then the final result,
     # note that the result structure may be engine dependent
     resolver = _global.get("_resolve_" + client, _resolve_legacy)
+
+    # starts the client span that represents the outbound request, the
+    # trace context headers are injected in case the host is a target
+    url, method, headers = args[:3]
+    span = telemetry.start_client(method, url, headers)
+
     try:
-        result = resolver(*args, **kwargs)
-    except ImportError:
-        result = _resolve_legacy(*args, **kwargs)
+        try:
+            result = resolver(*args, **kwargs)
+        except ImportError:
+            result = _resolve_legacy(*args, **kwargs)
+    except Exception as exception:
+        code = getattr(exception, "code", None)
+        telemetry.end_client(span, code=code, exception=exception)
+        raise
+
+    # ends the client span with the status code of the response, notice
+    # that for deferred (asynchronous) requests there's no response yet
+    code = result.getcode() if hasattr(result, "getcode") else None
+    telemetry.end_client(span, code=code)
     return result
 
 

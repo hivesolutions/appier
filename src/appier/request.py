@@ -133,6 +133,9 @@ class Request(object):
         self.etime = None
         self.context = None
         self.method_i = None
+        self.route = None
+        self.span = None
+        self.span_t = None
         self.exception = None
         self.stacktrace = None
         self.json = False
@@ -194,6 +197,9 @@ class Request(object):
         self.handled = None
         self.context = None
         self.method_i = None
+        self.route = None
+        self.span = None
+        self.span_t = None
         self.json = None
         self.code = None
         self.location = None
