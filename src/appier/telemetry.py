@@ -426,7 +426,7 @@ def start_request(request):
     request.span_t = attach(span, context=context)
 
 
-def end_request(request):
+def end_request(request, exception=None):
     """
     Ends the server span of the provided request (if any), setting
     the route, response status and size and restoring the context
@@ -434,6 +434,9 @@ def end_request(request):
 
     :type request: Request
     :param request: The request to end the server span for.
+    :type exception: Exception
+    :param exception: The exception that escaped the handling of the
+    request (eg: in serialization), marking the span as failed.
     """
 
     span = getattr(request, "span", None)
@@ -452,7 +455,7 @@ def end_request(request):
             _attributes(
                 {
                     "http.route": route,
-                    "http.response.status_code": request.code,
+                    "http.response.status_code": None if exception else request.code,
                     "http.response.body.size": result_l if is_size else None,
                 }
             )
@@ -460,9 +463,12 @@ def end_request(request):
         if route:
             span.update_name("%s %s" % (method, route))
 
-        # marks the span as failed only for server errors, as the client
-        # errors (4xx) are not considered failures of the server itself
-        if request.code and request.code >= 500:
+        # marks the span as failed for an escaped exception or for server
+        # errors, as the client errors (4xx) are not considered failures
+        # of the server itself
+        if exception:
+            set_error(span, exception)
+        elif request.code and request.code >= 500:
             set_error(span, request.exception, type=str(request.code))
 
     # restores the context that was current before the request and
@@ -655,6 +661,8 @@ def _url(parse):
     keys = [part.split("=", 1)[0] for part in parse.query.split("&") if part]
     query_s = "&".join("%s=%s" % (key, REDACTED) for key in keys)
     netloc = parse.hostname or ""
+    if ":" in netloc:
+        netloc = "[%s]" % netloc
     port = _port(parse)
     if port:
         netloc += ":%d" % port

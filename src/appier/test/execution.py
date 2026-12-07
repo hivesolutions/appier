@@ -87,23 +87,20 @@ class ExecutionTest(unittest.TestCase):
         self.assertEqual(kwargs, {})
         self.assertEqual(context, appier.telemetry.get_context())
 
-        def reinsert():
-            thread.insert_work(len, args=[[]], target_time=time.time() + 3600)
+        with appier.telemetry.span("request"):
+            thread.insert_work(len, args=[[]], target_time=2.0)
+            thread.insert_work(len, args=[[]], target_time=3.0, root=True)
 
-        thread.insert_work(
-            reinsert, target_time=2.0, callback=lambda error=None: thread.stop()
-        )
-        thread.start()
-        thread.join(10.0)
+            _target_time, index, _callable, _callback, _args, _kwargs, context = sorted(
+                thread.work_list
+            )[1]
+            self.assertEqual(index, 2)
+            self.assertEqual(context, appier.telemetry.get_context())
 
-        self.assertEqual(thread.is_alive(), False)
-        self.assertEqual(len(thread.work_list), 1)
-
-        _target_time, index, callable, _callback, _args, _kwargs, context = (
-            thread.work_list[0]
-        )
+        _target_time, index, _callable, _callback, _args, _kwargs, context = sorted(
+            thread.work_list
+        )[2]
         self.assertEqual(index, 3)
-        self.assertEqual(callable, len)
         self.assertEqual(context, None)
 
         thread = appier.ExecutionThread()
@@ -114,6 +111,27 @@ class ExecutionTest(unittest.TestCase):
         thread.insert_work(min, args=[[1]], target_time=1.0)
 
         self.assertEqual([work[1] for work in sorted(thread.work_list)], [1, 2, 3])
+
+    def test_interval_work(self):
+        thread = appier.ExecutionThread()
+        background_t = appier.execution.background_t
+        appier.execution.background_t = thread
+        try:
+            with appier.telemetry.span("request"):
+                result = appier.interval_work(len, args=[[]], initial=1.0, interval=60)
+        finally:
+            appier.execution.background_t = background_t
+
+        self.assertEqual(result, 1.0)
+        self.assertEqual(len(thread.work_list), 1)
+
+        target_time, _index, callable, _callback, args, _kwargs, context = (
+            thread.work_list[0]
+        )
+        self.assertEqual(target_time, 1.0)
+        self.assertEqual(callable.__wrapped__, len)
+        self.assertEqual(args, [[]])
+        self.assertEqual(context, None)
 
     def test_minutes_eval(self):
         now = datetime.datetime(year=2014, month=1, day=1)
@@ -260,3 +278,21 @@ class ExecutionTest(unittest.TestCase):
 
         self.assertNotEqual(composed, job)
         self.assertEqual(composed.__wrapped__, job)
+
+        thread = appier.ExecutionThread()
+        background_t = appier.execution.background_t
+        appier.execution.background_t = thread
+        try:
+            with appier.telemetry.span("run"):
+                composed()
+        finally:
+            appier.execution.background_t = background_t
+
+        self.assertEqual(len(thread.work_list), 1)
+
+        target_time, _index, callable, _callback, _args, _kwargs, context = (
+            thread.work_list[0]
+        )
+        self.assertEqual(target_time > 0, True)
+        self.assertEqual(callable.__wrapped__, job)
+        self.assertEqual(context, None)

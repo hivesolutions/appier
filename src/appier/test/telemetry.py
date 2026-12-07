@@ -41,11 +41,18 @@ import appier
 
 try:
     import opentelemetry.trace
+    import opentelemetry.context
+except ImportError:
+    opentelemetry = None
+
+try:
     import opentelemetry.sdk.trace
     import opentelemetry.sdk.trace.export
     import opentelemetry.sdk.trace.export.in_memory_span_exporter
+
+    SDK = True
 except ImportError:
-    opentelemetry = None
+    SDK = False
 
 TRACE_ID = "0af7651916cd43dd8448eb211c80319c"
 """ The trace identifier used in the incoming trace headers """
@@ -61,6 +68,7 @@ class TelemetryApp(appier.App):
             ("GET", "/fail", self.fail),
             ("GET", "/missing", self.missing),
             ("POST", "/echo", self.echo),
+            ("GET", "/cyclic", self.cyclic),
             ("GET", "/async", self.hello_async, True),
             ("GET", "/async_fail", self.fail_async, True),
         ]
@@ -76,6 +84,11 @@ class TelemetryApp(appier.App):
 
     def echo(self):
         return self.request.get_data()
+
+    def cyclic(self):
+        value = dict()
+        value["self"] = value
+        return value
 
     def hello_async(self, **kwargs):
         self.done.set()
@@ -102,7 +115,7 @@ class TelemetryTest(unittest.TestCase):
         self._targets = appier.telemetry.TARGETS
         self._tracer = appier.telemetry.TRACER
         self.exporter = None
-        if opentelemetry and appier.telemetry.is_enabled():
+        if SDK and appier.telemetry.is_enabled():
             exporter_m = opentelemetry.sdk.trace.export.in_memory_span_exporter
             self.exporter = exporter_m.InMemorySpanExporter()
             provider = opentelemetry.sdk.trace.TracerProvider()
@@ -537,6 +550,30 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(appier.telemetry.end_request(request), None)
         self.assertEqual(appier.telemetry.end_request(object()), None)
 
+        self.assertRaises(ValueError, lambda: self.app.get("/cyclic"))
+
+        def before_request():
+            raise appier.OperationalError(message="before")
+
+        self.app.bind("before_request", before_request)
+        try:
+            self.assertRaises(appier.OperationalError, lambda: self.app.get("/hello/1"))
+        finally:
+            self.app.unbind("before_request", before_request)
+
+        spans = self.exporter.get_finished_spans()
+        span = spans[7]
+        self.assertEqual(span.name, "GET /cyclic")
+        self.assertEqual(span.attributes["error.type"], "ValueError")
+        self.assertEqual("http.response.status_code" in span.attributes, False)
+        self.assertEqual(span.status.status_code, opentelemetry.trace.StatusCode.ERROR)
+        span = spans[8]
+        self.assertEqual(span.name, "GET")
+        self.assertEqual(
+            span.attributes["error.type"], "appier.exceptions.OperationalError"
+        )
+        self.assertEqual(span.status.status_code, opentelemetry.trace.StatusCode.ERROR)
+
     def test_start_client(self):
         headers = dict()
         span = appier.telemetry.start_client("GET", "https://api.example.com/", headers)
@@ -812,6 +849,10 @@ class TelemetryTest(unittest.TestCase):
         parse = appier.legacy.urlparse("http://example.com:8080")
         result = appier.telemetry._url(parse)
         self.assertEqual(result, "http://example.com:8080")
+
+        parse = appier.legacy.urlparse("http://[::1]:8080/path?a=1")
+        result = appier.telemetry._url(parse)
+        self.assertEqual(result, "http://[::1]:8080/path?a=REDACTED")
 
     def test__port(self):
         parse = appier.legacy.urlparse("http://example.com:8080/")

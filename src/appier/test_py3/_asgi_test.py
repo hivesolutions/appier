@@ -456,6 +456,53 @@ class ASGITest(unittest.TestCase):
         finally:
             self.app.stop = _original_stop
 
+    def test_asgi_http_failed(self):
+        """
+        The `asgi_http` method should end the telemetry of the request as
+        failed when an exception escapes the handling of the request (eg: in
+        the serialization of the result), raising it to the server.
+        """
+
+        calls = []
+        _original_end_request = appier.telemetry.end_request
+        _original_application_l = self.app.application_l
+
+        def _end_request(request, exception=None):
+            calls.append(exception)
+            return _original_end_request(request, exception=exception)
+
+        def _failing_application_l(*args, **kwargs):
+            raise RuntimeError("serialization error")
+
+        appier.telemetry.end_request = _end_request
+        self.app.application_l = _failing_application_l
+
+        async def _test():
+            send = _MockSend()
+
+            async def receive():
+                return dict(type="http.request", body=b"", more_body=False)
+
+            scope = dict(
+                type="http",
+                method="GET",
+                path="/",
+                query_string=b"",
+                http_version="1.1",
+                headers=[],
+            )
+            with self.assertRaises(RuntimeError):
+                await self.app.asgi_http(scope, receive, send)
+
+        try:
+            _run_async(_test())
+        finally:
+            appier.telemetry.end_request = _original_end_request
+            self.app.application_l = _original_application_l
+
+        exceptions = [str(exception) for exception in calls if exception]
+        self.assertEqual(exceptions, ["serialization error"])
+
     def test_build_environ_query_latin1(self):
         """
         The `_build_environ` method should decode the query string using

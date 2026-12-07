@@ -1447,6 +1447,11 @@ class App(
         self.prepare()
         try:
             return self.application_l(environ, start_response)
+        except Exception as exception:
+            # ends the server span of the request as failed, as the exception
+            # escaped the handling of the request (eg: in serialization)
+            telemetry.end_request(self._request, exception=exception)
+            raise
         finally:
             self.restore()
 

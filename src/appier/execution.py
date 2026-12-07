@@ -186,15 +186,14 @@ class ExecutionThread(threading.Thread):
         self.run_flag = False
 
     def insert_work(
-        self, callable, args=[], kwargs={}, target_time=None, callback=None
+        self, callable, args=[], kwargs={}, target_time=None, callback=None, root=False
     ):
         target_time = target_time or time.time()
 
         # captures the current trace context so that the work continues the
-        # trace of the request that inserted it, unless the insertion comes
-        # from this thread (eg: recurring work) that starts a new trace instead
-        is_self = threading.current_thread() == self
-        context = None if is_self else telemetry.get_context()
+        # trace that inserted it (eg: a request), unless the work is meant to
+        # start a new trace (eg: recurring work, with one trace per run)
+        context = None if root else telemetry.get_context()
 
         self.work_lock.acquire()
         try:
@@ -242,7 +241,9 @@ def background(timeout=None):
     return decorator
 
 
-def insert_work(callable, args=[], kwargs={}, target_time=None, callback=None):
+def insert_work(
+    callable, args=[], kwargs={}, target_time=None, callback=None, root=False
+):
     """
     Runs the provided callable (function, method, etc) in a separated
     thread context under submission of a queue system.
@@ -272,10 +273,18 @@ def insert_work(callable, args=[], kwargs={}, target_time=None, callback=None):
     :param callback: The callback function to be called upon finishing the\
     execution of the callable, in case an error (exception) on executing\
     the callback the error is passed as error argument.
+    :type root: bool
+    :param root: If the work should start a new trace instead of continuing\
+    the current one (eg: recurring work, with one trace per run).
     """
 
     background_t.insert_work(
-        callable, args=args, kwargs=kwargs, target_time=target_time, callback=callback
+        callable,
+        args=args,
+        kwargs=kwargs,
+        target_time=target_time,
+        callback=callback,
+        root=root,
     )
 
 
@@ -285,7 +294,12 @@ def interval_work(
     initial = initial or (eval and eval()) or time.time()
     composed = build_composed(callable, initial, interval, eval, callback)
     insert_work(
-        composed, args=args, kwargs=kwargs, target_time=initial, callback=callback
+        composed,
+        args=args,
+        kwargs=kwargs,
+        target_time=initial,
+        callback=callback,
+        root=True,
     )
     return initial
 
@@ -424,6 +438,7 @@ def build_composed(callable, target_time, interval, eval, callback):
                 kwargs=kwargs,
                 target_time=next_time,
                 callback=callback,
+                root=True,
             )
 
         # returns the current result from the original callable to the calling method,
