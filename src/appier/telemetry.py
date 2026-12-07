@@ -187,6 +187,21 @@ def get_context():
     return opentelemetry.context.get_current()
 
 
+def get_span():
+    """
+    Retrieves the span that is current, so that it can be changed
+    (eg: marked as failed) by the code running under it.
+
+    :rtype: Span
+    :return: The current span or the no-op span in case the
+    OpenTelemetry API is not installed.
+    """
+
+    if not opentelemetry:
+        return NOOP_SPAN
+    return opentelemetry.trace.get_current_span()
+
+
 def start_span(name, kind=KIND_INTERNAL, attributes=None, context=None):
     """
     Starts a new span with the provided name and kind, the span
@@ -489,7 +504,7 @@ def start_client(method, url, headers):
             "http.request.method_original": None if method_n == method else method,
             "url.full": _url(parse),
             "server.address": parse.hostname,
-            "server.port": parse.port,
+            "server.port": _port(parse),
         },
     )
 
@@ -592,6 +607,9 @@ def _sentry_trace(value):
     match = SENTRY_TRACE_REGEX.match(value)
     if not match:
         return None
+    # converts the sampling decision into the trace flags, notice that a
+    # deferred decision (no flag) is converted into not sampled, so the
+    # remote parent samplers decide (eg: ratio based for not sampled)
     trace_id, span_id, sampled = match.groups()
     flags = "01" if sampled == "-1" else "00"
     return "00-%s-%s-%s" % (trace_id, span_id, flags)
@@ -614,10 +632,21 @@ def _url(parse):
     keys = [part.split("=", 1)[0] for part in parse.query.split("&") if part]
     query_s = "&".join("%s=%s" % (key, REDACTED) for key in keys)
     netloc = parse.hostname or ""
-    if parse.port:
-        netloc += ":%d" % parse.port
+    port = _port(parse)
+    if port:
+        netloc += ":%d" % port
     url = "%s://%s%s" % (parse.scheme, netloc, parse.path)
     return url + "?" + query_s if query_s else url
+
+
+def _port(parse):
+    # retrieves the port of the parsed URL, which raises an error for
+    # values that are not valid (eg: IPv6 address without brackets),
+    # in which case no port is returned, as telemetry must never break
+    try:
+        return parse.port
+    except ValueError:
+        return None
 
 
 def _host(host):

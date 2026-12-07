@@ -2127,6 +2127,7 @@ class App(
             try:
                 result = method(*args, **kwargs)
             except Exception as exception:
+                telemetry.set_error(telemetry.get_span(), exception)
                 result = self.handle_error(exception)
                 self.trigger("exception", exception)
 

@@ -61,6 +61,7 @@ class TelemetryApp(appier.App):
             ("GET", "/missing", self.missing),
             ("POST", "/echo", self.echo),
             ("GET", "/async", self.hello_async, True),
+            ("GET", "/async_fail", self.fail_async, True),
         ]
 
     def hello(self, id):
@@ -78,10 +79,19 @@ class TelemetryApp(appier.App):
     def hello_async(self, **kwargs):
         self.done.set()
 
+    def fail_async(self, **kwargs):
+        self.done.set()
+        raise appier.OperationalError(message="failure")
+
 
 class TelemetryJob(object):
     def __call__(self):
         pass
+
+
+class TelemetryResponse(object):
+    def getcode(self):
+        raise KeyError("code")
 
 
 class TelemetryTest(unittest.TestCase):
@@ -138,6 +148,20 @@ class TelemetryTest(unittest.TestCase):
             return
 
         self.assertEqual(context, opentelemetry.context.get_current())
+
+    def test_get_span(self):
+        span = appier.telemetry.get_span()
+
+        if not appier.telemetry.is_enabled():
+            self.assertEqual(span, appier.telemetry.NOOP_SPAN)
+            return
+
+        self.assertEqual(span.is_recording(), False)
+
+        self._ensure_exporter()
+
+        with appier.telemetry.span("current") as current:
+            self.assertEqual(appier.telemetry.get_span(), current)
 
     def test_start_span(self):
         if not appier.telemetry.is_enabled():
@@ -372,6 +396,27 @@ class TelemetryTest(unittest.TestCase):
         work = spans[names.index("appier.test.telemetry.TelemetryApp.hello_async")]
         self.assertEqual(work.context.trace_id, server.context.trace_id)
         self.assertEqual(work.parent.span_id, server.context.span_id)
+        self.assertEqual(work.status.status_code, opentelemetry.trace.StatusCode.UNSET)
+
+        self.app.done.clear()
+        self.exporter.clear()
+
+        response = self.app.get("/async_fail")
+        self.assertEqual(response.code, 200)
+        self.assertEqual(self.app.done.wait(10.0), True)
+
+        for _index in range(100):
+            if len(self.exporter.get_finished_spans()) == 2:
+                break
+            time.sleep(0.05)
+
+        spans = self.exporter.get_finished_spans()
+        names = [span.name for span in spans]
+        work = spans[names.index("appier.test.telemetry.TelemetryApp.fail_async")]
+        self.assertEqual(work.status.status_code, opentelemetry.trace.StatusCode.ERROR)
+        self.assertEqual(
+            work.attributes["error.type"], "appier.exceptions.OperationalError"
+        )
 
     def test_start_request(self):
         response = self.app.get(
@@ -527,8 +572,13 @@ class TelemetryTest(unittest.TestCase):
         appier.telemetry.end_client(span)
         self.assertEqual(headers, dict())
 
+        headers = dict()
+        span = appier.telemetry.start_client("GET", "http://::1:8080/path", headers)
+        appier.telemetry.end_client(span, code=200)
+        self.assertEqual(headers, dict())
+
         spans = self.exporter.get_finished_spans()
-        self.assertEqual(len(spans), 4)
+        self.assertEqual(len(spans), 5)
         span = spans[1]
         self.assertEqual(span.name, "GET")
         self.assertEqual(span.kind, opentelemetry.trace.SpanKind.CLIENT)
@@ -547,6 +597,9 @@ class TelemetryTest(unittest.TestCase):
         span = spans[3]
         self.assertEqual(span.name, "_OTHER")
         self.assertEqual(span.attributes["http.request.method_original"], "PURGE")
+        span = spans[4]
+        self.assertEqual(span.attributes["url.full"], "http:///path")
+        self.assertEqual("server.port" in span.attributes, False)
 
     def test_start_client_http(self):
         self._ensure_exporter()
@@ -559,6 +612,8 @@ class TelemetryTest(unittest.TestCase):
                 raise appier.legacy.HTTPError(url, 503, "Unavailable", {}, None)
             if url.startswith("http://socket.example.com"):
                 raise IOError("connection refused")
+            if url.startswith("http://code.example.com"):
+                return TelemetryResponse()
             return appier.http.HTTPResponse(data=b"ok", code=201, headers=dict())
 
         appier.http._resolve_telemetry = resolver
@@ -584,11 +639,16 @@ class TelemetryTest(unittest.TestCase):
                 IOError,
                 lambda: appier.get("http://socket.example.com/", client="telemetry"),
             )
+            self.assertRaises(
+                KeyError,
+                lambda: appier.get("http://code.example.com/", client="telemetry"),
+            )
         finally:
             del appier.http._resolve_telemetry
 
         spans = self.exporter.get_finished_spans()
-        self.assertEqual(len(spans), 4)
+        self.assertEqual(len(spans), 5)
+        self.assertEqual(spans[4].attributes["error.type"], "KeyError")
         self.assertEqual(spans[0].name, "GET")
         self.assertEqual(
             spans[0].attributes["url.full"], "http://api.hive.pt:80/path?key=REDACTED"
@@ -683,6 +743,16 @@ class TelemetryTest(unittest.TestCase):
         parse = appier.legacy.urlparse("http://example.com:8080")
         result = appier.telemetry._url(parse)
         self.assertEqual(result, "http://example.com:8080")
+
+    def test__port(self):
+        parse = appier.legacy.urlparse("http://example.com:8080/")
+        self.assertEqual(appier.telemetry._port(parse), 8080)
+
+        parse = appier.legacy.urlparse("http://example.com/")
+        self.assertEqual(appier.telemetry._port(parse), None)
+
+        parse = appier.legacy.urlparse("http://::1:8080/")
+        self.assertEqual(appier.telemetry._port(parse), None)
 
     def test__host(self):
         self.assertEqual(appier.telemetry._host(None), (None, None))

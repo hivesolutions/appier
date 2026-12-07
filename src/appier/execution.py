@@ -76,6 +76,11 @@ class ExecutionThread(threading.Thread):
     """ The lock that control the access to the list of
     work to be executed """
 
+    work_index = 0
+    """ The sequence number of the last work inserted, used
+    to order work with the same target time so that the rest
+    of the work tuple (eg: trace context) is never compared """
+
     def __init__(self):
         """
         Constructor of the class.
@@ -86,6 +91,7 @@ class ExecutionThread(threading.Thread):
         self.daemon = True
         self.work_list = []
         self.work_lock = threading.RLock()
+        self.work_index = 0
 
     def run(self):
         # iterates continuously (executing work)
@@ -117,7 +123,9 @@ class ExecutionThread(threading.Thread):
                     # retrieves the current work tuple to
                     # be used and executes it in case the
                     # time has passed (should be executed)
-                    _time, callable, callback, args, kwargs, context = self.work_list[0]
+                    _time, _index, callable, callback, args, kwargs, context = (
+                        self.work_list[0]
+                    )
                     if _time < current_time:
                         execution_list.append(
                             (callable, callback, args, kwargs, context)
@@ -154,9 +162,16 @@ class ExecutionThread(threading.Thread):
                             logger.info(line)
 
                         # triggers the exception event in the application so
-                        # that the failure is reported with its stack trace
-                        app = common.base().get_app()
-                        app and app.trigger("exception", exception)
+                        # that the failure is reported with its stack trace,
+                        # notice that a failing handler must never stop the
+                        # thread (and with it the rest of the work)
+                        try:
+                            app = common.base().get_app()
+                            app and app.trigger("exception", exception)
+                        except Exception as exception_t:
+                            logger.warning(
+                                "Problem triggering exception event: %s" % exception_t
+                            )
 
                 # calls the callback method with the currently set error
                 # in order to notify the runtime about the problem, only
@@ -181,9 +196,18 @@ class ExecutionThread(threading.Thread):
         is_self = threading.current_thread() == self
         context = None if is_self else telemetry.get_context()
 
-        work = (target_time, callable, callback, args, kwargs, context)
         self.work_lock.acquire()
         try:
+            self.work_index += 1
+            work = (
+                target_time,
+                self.work_index,
+                callable,
+                callback,
+                args,
+                kwargs,
+                context,
+            )
             heapq.heappush(self.work_list, work)
         finally:
             self.work_lock.release()

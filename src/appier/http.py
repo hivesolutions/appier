@@ -711,14 +711,15 @@ def _resolve(*args, **kwargs):
             result = resolver(*args, **kwargs)
         except ImportError:
             result = _resolve_legacy(*args, **kwargs)
+
+        # retrieves the status code of the response, notice that for
+        # deferred (asynchronous) requests there's no response yet
+        code = result.getcode() if hasattr(result, "getcode") else None
     except Exception as exception:
         code = getattr(exception, "code", None)
         telemetry.end_client(span, code=code, exception=exception)
         raise
 
-    # ends the client span with the status code of the response, notice
-    # that for deferred (asynchronous) requests there's no response yet
-    code = result.getcode() if hasattr(result, "getcode") else None
     telemetry.end_client(span, code=code)
     return result
 

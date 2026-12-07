@@ -53,14 +53,22 @@ class ExecutionTest(unittest.TestCase):
         def on_exception(exception, **kwargs):
             state["exceptions"].append(exception)
 
+        def on_exception_fail(exception, **kwargs):
+            raise appier.OperationalError(message="handler")
+
         app.bind("exception", on_exception)
         try:
+            thread.insert_work(failure, target_time=time.time() - 1, callback=callback)
+            thread.run()
+
+            app.bind("exception", on_exception_fail)
+            thread.run_flag = True
             thread.insert_work(failure, target_time=time.time() - 1, callback=callback)
             thread.run()
         finally:
             app.unload()
 
-        self.assertEqual(len(state["errors"]), 1)
+        self.assertEqual(len(state["errors"]), 2)
         self.assertEqual(isinstance(state["errors"][0], appier.OperationalError), True)
         self.assertEqual(state["exceptions"], state["errors"])
 
@@ -68,8 +76,11 @@ class ExecutionTest(unittest.TestCase):
         thread = appier.ExecutionThread()
         thread.insert_work(len, args=[[]], target_time=1.0)
 
-        target_time, callable, callback, args, kwargs, context = thread.work_list[0]
+        target_time, index, callable, callback, args, kwargs, context = (
+            thread.work_list[0]
+        )
         self.assertEqual(target_time, 1.0)
+        self.assertEqual(index, 1)
         self.assertEqual(callable, len)
         self.assertEqual(callback, None)
         self.assertEqual(args, [[]])
@@ -88,9 +99,21 @@ class ExecutionTest(unittest.TestCase):
         self.assertEqual(thread.is_alive(), False)
         self.assertEqual(len(thread.work_list), 1)
 
-        _target_time, callable, _callback, _args, _kwargs, context = thread.work_list[0]
+        _target_time, index, callable, _callback, _args, _kwargs, context = (
+            thread.work_list[0]
+        )
+        self.assertEqual(index, 3)
         self.assertEqual(callable, len)
         self.assertEqual(context, None)
+
+        thread = appier.ExecutionThread()
+        with appier.telemetry.span("first"):
+            thread.insert_work(len, args=[[]], target_time=1.0)
+        with appier.telemetry.span("second"):
+            thread.insert_work(len, args=[[]], target_time=1.0)
+        thread.insert_work(min, args=[[1]], target_time=1.0)
+
+        self.assertEqual([work[1] for work in sorted(thread.work_list)], [1, 2, 3])
 
     def test_minutes_eval(self):
         now = datetime.datetime(year=2014, month=1, day=1)

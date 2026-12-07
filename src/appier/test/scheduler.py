@@ -49,6 +49,9 @@ class SchedulerTest(unittest.TestCase):
         def on_exception(exception, **kwargs):
             state["exceptions"].append(exception)
 
+        def on_exception_fail(exception, **kwargs):
+            raise appier.OperationalError(message="handler")
+
         app.bind("exception", on_exception)
         try:
             scheduler = FailureScheduler(app, timeout=0.0)
@@ -56,6 +59,12 @@ class SchedulerTest(unittest.TestCase):
 
             scheduler = FailureScheduler(None, timeout=0.0)
             scheduler.run()
+
+            app.unbind("exception", on_exception)
+            app.bind("exception", on_exception_fail)
+            scheduler = FailureScheduler(app, timeout=0.0)
+            scheduler.run()
+            self.assertEqual(scheduler.running, False)
         finally:
             app.unload()
 

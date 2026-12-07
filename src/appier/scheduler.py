@@ -88,9 +88,15 @@ class Scheduler(threading.Thread):
                     self.logger.warning(line)
 
                 # triggers the exception event in the owner so that the
-                # failure is reported with its stack trace (eg: Sentry)
-                if self.owner:
-                    self.owner.trigger("exception", exception)
+                # failure is reported with its stack trace (eg: Sentry),
+                # notice that a failing handler must never stop the loop
+                try:
+                    if self.owner:
+                        self.owner.trigger("exception", exception)
+                except Exception as exception_t:
+                    self.logger.warning(
+                        "Problem triggering exception event: %s" % exception_t
+                    )
             self._condition.acquire()
             self._condition.wait(self.timeout)
             self._condition.release()
