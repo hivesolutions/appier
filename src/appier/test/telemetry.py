@@ -327,18 +327,26 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(spans[1].parent.span_id, spans[2].context.span_id)
         self.assertEqual(spans[2].kind, opentelemetry.trace.SpanKind.SERVER)
 
+        self.exporter.clear()
         sampling = opentelemetry.sdk.trace.sampling
-        provider = opentelemetry.sdk.trace.TracerProvider(sampler=sampling.ALWAYS_OFF)
+        provider = opentelemetry.sdk.trace.TracerProvider(
+            sampler=sampling.ParentBased(
+                sampling.ALWAYS_OFF, local_parent_not_sampled=sampling.ALWAYS_ON
+            )
+        )
+        provider.add_span_processor(
+            opentelemetry.sdk.trace.export.SimpleSpanProcessor(self.exporter)
+        )
         appier.telemetry.TRACER = provider.get_tracer("appier")
 
         with appier.telemetry.span("parent") as parent:
             self.assertEqual(parent.is_recording(), False)
-            result = appier.telemetry.span_callable(self.app.hello)
-            self.assertEqual(result, appier.telemetry.NOOP_SPAN)
+            with appier.telemetry.span_callable(self.app.hello) as child:
+                self.assertEqual(child.is_recording(), True)
 
-            context = appier.telemetry.get_context(root=True)
-            result = appier.telemetry.span_callable(self.app.hello, context=context)
-            self.assertNotEqual(result, appier.telemetry.NOOP_SPAN)
+        spans = self.exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(spans[0].name, "appier.test.telemetry.TelemetryApp.hello")
 
     def test_span_callable_execution(self):
         self._ensure_exporter()
@@ -401,16 +409,18 @@ class TelemetryTest(unittest.TestCase):
         scheduler.schedule(
             job, "11", now=datetime.datetime(2013, 1, 1, hour=1, minute=1)
         )
-        scheduler.tick(
-            now_ts=calendar.timegm(
-                datetime.datetime(2013, 1, 1, hour=1, minute=11).utctimetuple()
+        with appier.telemetry.span("active"):
+            scheduler.tick(
+                now_ts=calendar.timegm(
+                    datetime.datetime(2013, 1, 1, hour=1, minute=11).utctimetuple()
+                )
             )
-        )
 
         spans = self.exporter.get_finished_spans()
-        self.assertEqual(len(spans), 1)
+        self.assertEqual(len(spans), 2)
         self.assertEqual(spans[0].name.split(".")[-1], "job")
         self.assertEqual(spans[0].parent, None)
+        self.assertNotEqual(spans[0].context.trace_id, spans[1].context.trace_id)
 
     def test_wrap(self):
         method = lambda: None
@@ -556,22 +566,24 @@ class TelemetryTest(unittest.TestCase):
 
         appier.conf_s("TELEMETRY_CONTINUE", "0")
         try:
-            response = self.app.get(
-                "/hello/5",
-                headers=[("Traceparent", "00-%s-%s-01" % (TRACE_ID, SPAN_ID))],
-            )
+            with appier.telemetry.span("outer"):
+                response = self.app.get(
+                    "/hello/5",
+                    headers=[("Traceparent", "00-%s-%s-01" % (TRACE_ID, SPAN_ID))],
+                )
         finally:
             appier.conf_r("TELEMETRY_CONTINUE")
         self.assertEqual(response.code, 200)
 
         span = self.exporter.get_finished_spans()[11]
+        self.assertEqual(span.name, "GET /hello/<int:id>")
         self.assertNotEqual(format(span.context.trace_id, "032x"), TRACE_ID)
         self.assertEqual(span.parent, None)
 
         response = self.app.method("PURGE", "/hello/6")
         self.assertEqual(response.code, 404)
 
-        span = self.exporter.get_finished_spans()[12]
+        span = self.exporter.get_finished_spans()[13]
         self.assertEqual(span.name, "HTTP")
         self.assertEqual(span.attributes["http.request.method"], "_OTHER")
         self.assertEqual(span.attributes["http.request.method_original"], "PURGE")

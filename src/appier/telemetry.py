@@ -353,14 +353,6 @@ def span_callable(callable, context=None):
 
     if not opentelemetry:
         return NOOP_SPAN
-
-    # in case the current span is not recorded (sampled out) its children
-    # would not be recorded either, so the span is not even created
-    current = opentelemetry.trace.get_current_span()
-    is_valid = current.get_span_context().is_valid
-    if context == None and is_valid and not current.is_recording():
-        return NOOP_SPAN
-
     name = _name(callable)
     return span(name, attributes={"code.function.name": name}, context=context)
 
@@ -640,7 +632,7 @@ def _extract(request):
     # in case the continuation of the trace of the caller is disabled
     # every request starts a new trace (incoming headers are ignored)
     if not config.conf("TELEMETRY_CONTINUE", True, cast=bool):
-        return None
+        return get_context(root=True)
 
     # retrieves the W3C trace context headers from the request falling
     # back to the Sentry trace header, converted into a trace parent

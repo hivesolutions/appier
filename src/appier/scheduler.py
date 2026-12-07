@@ -157,7 +157,8 @@ class CronScheduler(Scheduler):
             heapq.heappop(self._tasks)
 
             if task.enabled:
-                with telemetry.span_callable(task.job):
+                context = telemetry.get_context(root=True)
+                with telemetry.span_callable(task.job, context=context):
                     task.job()
                 heapq.heappush(
                     self._tasks, (task.next_timestamp(now=current_dt()), task)
