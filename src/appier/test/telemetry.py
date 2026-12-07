@@ -170,6 +170,13 @@ class TelemetryTest(unittest.TestCase):
 
         self.assertEqual(context, opentelemetry.context.get_current())
 
+        with appier.telemetry.span("current"):
+            context = appier.telemetry.get_context(root=True)
+            self.assertEqual(
+                opentelemetry.trace.get_current_span(context).is_recording(), False
+            )
+            self.assertEqual(dict(context), dict())
+
     def test_get_span(self):
         span = appier.telemetry.get_span()
 
@@ -346,6 +353,29 @@ class TelemetryTest(unittest.TestCase):
             spans[1].status.status_code, opentelemetry.trace.StatusCode.ERROR
         )
         self.assertEqual(len(state["errors"]), 1)
+
+    def test_span_callable_execution_root(self):
+        self._ensure_exporter()
+
+        thread = appier.ExecutionThread()
+
+        def job():
+            pass
+
+        thread.insert_work(
+            job,
+            target_time=time.time() - 1,
+            callback=lambda error=None: thread.stop(),
+            root=True,
+        )
+        with appier.telemetry.span("active"):
+            thread.run()
+
+        spans = self.exporter.get_finished_spans()
+        self.assertEqual(len(spans), 2)
+        self.assertEqual(spans[0].name.split(".")[-1], "job")
+        self.assertEqual(spans[0].parent, None)
+        self.assertNotEqual(spans[0].context.trace_id, spans[1].context.trace_id)
 
     def test_span_callable_cron(self):
         self._ensure_exporter()

@@ -101,7 +101,7 @@ class ExecutionTest(unittest.TestCase):
             thread.work_list
         )[2]
         self.assertEqual(index, 3)
-        self.assertEqual(context, None)
+        self.assertEqual(context, appier.telemetry.get_context(root=True))
 
         thread = appier.ExecutionThread()
         with appier.telemetry.span("first"):
@@ -131,7 +131,7 @@ class ExecutionTest(unittest.TestCase):
         self.assertEqual(target_time, 1.0)
         self.assertEqual(callable.__wrapped__, len)
         self.assertEqual(args, [[]])
-        self.assertEqual(context, None)
+        self.assertEqual(context, appier.telemetry.get_context(root=True))
 
     def test_minutes_eval(self):
         now = datetime.datetime(year=2014, month=1, day=1)
@@ -295,4 +295,4 @@ class ExecutionTest(unittest.TestCase):
         )
         self.assertEqual(target_time > 0, True)
         self.assertEqual(callable.__wrapped__, job)
-        self.assertEqual(context, None)
+        self.assertEqual(context, appier.telemetry.get_context(root=True))

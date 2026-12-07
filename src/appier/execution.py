@@ -193,7 +193,7 @@ class ExecutionThread(threading.Thread):
         # captures the current trace context so that the work continues the
         # trace that inserted it (eg: a request), unless the work is meant to
         # start a new trace (eg: recurring work, with one trace per run)
-        context = None if root else telemetry.get_context()
+        context = telemetry.get_context(root=root)
 
         self.work_lock.acquire()
         try:

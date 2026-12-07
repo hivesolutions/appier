@@ -172,18 +172,23 @@ def set_targets(targets):
     TARGETS = [target.strip().lower() for target in targets if target.strip()]
 
 
-def get_context():
+def get_context(root=False):
     """
     Retrieves the current trace context, so that it can be used
     latter (eg: background work) as the parent of new spans.
 
+    :type root: bool
+    :param root: If an empty context should be returned instead, so
+    that the spans created under it start a new trace.
     :rtype: Context
-    :return: The current trace context or an invalid value in
-    case the OpenTelemetry API is not installed.
+    :return: The current (or empty) trace context or an invalid value
+    in case the OpenTelemetry API is not installed.
     """
 
     if not opentelemetry:
         return None
+    if root:
+        return opentelemetry.context.Context()
     return opentelemetry.context.get_current()
 
 
