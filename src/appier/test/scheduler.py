@@ -35,6 +35,49 @@ import unittest
 import appier
 
 
+class SchedulerTest(unittest.TestCase):
+
+    def test_run(self):
+        state = dict(exceptions=[])
+        app = appier.App()
+
+        class FailureScheduler(appier.Scheduler):
+            def tick(self):
+                self.running = False
+                raise appier.OperationalError(message="failure")
+
+        def on_exception(exception, **kwargs):
+            state["exceptions"].append(exception)
+
+        def on_exception_fail(exception, **kwargs):
+            raise appier.OperationalError(message="handler")
+
+        app.bind("exception", on_exception)
+        try:
+            scheduler = FailureScheduler(app, timeout=0.0)
+            scheduler.run()
+
+            scheduler = FailureScheduler(None, timeout=0.0)
+            scheduler.run()
+
+            app.unbind("exception", on_exception)
+            app.bind("exception", on_exception_fail)
+            scheduler = FailureScheduler(app, timeout=0.0)
+            scheduler.run()
+            self.assertEqual(scheduler.running, False)
+        finally:
+            app.unload()
+
+        if not app._request_ctx:
+            self.assertEqual(state["exceptions"], [])
+            return
+
+        self.assertEqual(len(state["exceptions"]), 1)
+        self.assertEqual(
+            isinstance(state["exceptions"][0], appier.OperationalError), True
+        )
+
+
 class CronSchedulerTest(unittest.TestCase):
 
     def test_basic(self):

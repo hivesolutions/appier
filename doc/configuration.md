@@ -105,6 +105,13 @@ The following are reserved configuration variables that modify Appier's behavior
 | **LOGGING_EXTRA**  | `bool` | If extra values should be included as part of the logging format so that more debug information is available.                  |
 | **LOGGING_FORMAT** | `str`  | If provided overrides the default logging format string for all handlers.                                                      |
 
+#### Telemetry
+
+| Name                   | Type   | Description                                                                                                                                                                            |
+| ---------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **TELEMETRY_CONTINUE** | `bool` | If the traces of the callers should be continued from their trace headers (`traceparent` or `sentry-trace`), otherwise every request starts a new trace (default: `True`).             |
+| **OTEL_SERVICE_NAME**  | `str`  | The service name of the resource built by `appier.telemetry.resource()` (eg: by the Sentry part of Appier Extras), if not provided the base name of the app is used (default: `None`). |
+
 #### Cache
 
 | Name           | Type  | Description                                                                                                       |

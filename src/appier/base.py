@@ -79,6 +79,7 @@ from . import settings
 from . import observer
 from . import execution
 from . import scheduler
+from . import telemetry
 from . import controller
 from . import structures
 from . import exceptions
@@ -875,6 +876,10 @@ class App(
         # this is done by triggering an update peers request
         self.trigger_bus("update_peers")
 
+        # triggers the child event so that the parts may restore their own
+        # state in the child process (eg: background threads of clients)
+        self.trigger("child")
+
     def command(self, command):
         # prints a small debug message about the command that is going
         # to be handled, with proper PID printing
@@ -1442,6 +1447,11 @@ class App(
         self.prepare()
         try:
             return self.application_l(environ, start_response)
+        except Exception as exception:
+            # ends the server span of the request as failed, as the exception
+            # escaped the handling of the request (eg: in serialization)
+            telemetry.end_request(self._request, exception=exception)
+            raise
         finally:
             self.restore()
 
@@ -1463,6 +1473,11 @@ class App(
         and the execution of it should avoid the raising of an exception
         so that the application behavior remains static.
         """
+
+        # ends the server span of the request in case it's still
+        # open, which happens when an exception is raised outside
+        # of the handling of the request (eg: in serialization)
+        telemetry.end_request(self._request)
 
         # determines if there's a request currently set in
         # context and if that's the case closes the request
@@ -2006,6 +2021,10 @@ class App(
             item_l = len(route)
             opts_i = route[3] if item_l > 3 else {}
 
+            # sets the template of the matched route in the request, this is a
+            # low cardinality value that identifies the route (eg: telemetry)
+            self.request.route = opts_i.get("base", None)
+
             # tries to retrieve the payload attribute for the current item in case
             # a JSON data value is defined otherwise default to single value (simple
             # message handling)
@@ -2080,7 +2099,8 @@ class App(
                     self.request.context = context
                     self.request.method_i = method_i
                     self.trigger("before_route", method_i, args, kwargs)
-                    return_v = method_i(*args, **kwargs)
+                    with telemetry.span_callable(method_i):
+                        return_v = method_i(*args, **kwargs)
                     self.trigger("after_route", method_i, args, kwargs)
 
             # returns the currently defined return value, for situations where
@@ -2112,6 +2132,7 @@ class App(
             try:
                 result = method(*args, **kwargs)
             except Exception as exception:
+                telemetry.set_error(telemetry.get_span(), exception)
                 result = self.handle_error(exception)
                 self.trigger("exception", exception)
 
@@ -2154,6 +2175,10 @@ class App(
         if not self.manager:
             raise exceptions.OperationalError(message="No queue manager defined")
 
+        # wraps the async method so that its execution (in a different thread)
+        # continues the trace of the current request, named after the method
+        async_method = telemetry.wrap(async_method, target=method)
+
         # adds the current async method and request to the queue manager this
         # method will be called latter, notice that the mid is passed to the
         # manager as this is required for a proper insertion of work
@@ -2168,6 +2193,11 @@ class App(
         # the duration of the request handling process
         if not self.request.stime:
             self.request.stime = time.time()
+
+        # starts the server span that represents the handling of the
+        # request (continuing the trace of the caller) setting it as the
+        # current span, the span is ended once the response is known
+        telemetry.start_request(self.request)
 
         # runs the "sslify" operation that ensures that proper ssl
         # is defined for the current request, redirecting the request
@@ -2201,6 +2231,10 @@ class App(
         # triggers the event that indicates the ending of the request
         # handling, allows proper decoupling of modules
         self.trigger("after_request")
+
+        # ends the server span of the request, as both the status code
+        # and the size of the response are known at this stage
+        telemetry.end_request(self.request)
 
     def finally_request(self):
         # sets the end time for the handling of the request as
@@ -3587,6 +3621,29 @@ class App(
 
     def trigger_bus(self, name, *args, **kwargs):
         self.bus_d.trigger(name, *args, **kwargs)
+
+    def trigger_background(self, name, *args, **kwargs):
+        """
+        Triggers the event with the provided name from a background
+        thread (eg: execution thread or scheduler) with the mock request
+        as the current one, so that the handlers never see the request
+        that is being handled by another thread.
+
+        In case the request context is not available (no support for
+        context variables) the event is not triggered at all, as there's
+        no way to isolate the request of the other threads.
+
+        :type name: String
+        :param name: The name of the event to be triggered.
+        """
+
+        if not self._request_ctx:
+            return
+        token = self._request_ctx.set(self._mock)
+        try:
+            self.trigger(name, *args, **kwargs)
+        finally:
+            self._request_ctx.reset(token)
 
     def get_uptime(self):
         current_date = datetime.datetime.utcnow()

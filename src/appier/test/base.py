@@ -29,6 +29,7 @@ __license__ = "Apache License, Version 2.0"
 """ The license for the module """
 
 import unittest
+import threading
 
 import appier
 
@@ -39,6 +40,65 @@ class BaseTest(unittest.TestCase):
 
     def tearDown(self):
         self.app.unload()
+
+    def test_child(self):
+        state = dict(count=0)
+
+        def on_child():
+            state["count"] += 1
+
+        self.app.bind("child", on_child)
+        self.app.child()
+
+        self.assertEqual(state["count"], 1)
+
+    def test_route(self):
+        state = dict()
+
+        class RouteApp(appier.App):
+            def routes(self):
+                return [("GET", "/hello/<int:id>", self.hello)]
+
+            def hello(self, id):
+                state["route"] = self.request.route
+                return "hello %d" % id
+
+        app = RouteApp()
+        try:
+            response = app.get("/hello/1")
+            self.assertEqual(response.code, 200)
+            self.assertEqual(response.data, b"hello 1")
+            self.assertEqual(state["route"], "/hello/<int:id>")
+
+            response = app.get("/unknown")
+            self.assertEqual(response.code, 404)
+        finally:
+            app.unload()
+
+    def test_trigger_background(self):
+        state = dict(requests=[])
+
+        def on_event(*args, **kwargs):
+            state["requests"].append(self.app.request)
+
+        def trigger():
+            self.app.trigger_background("event", "value")
+
+        self.app.bind("event", on_event)
+        self.app._request = appier.Request("GET", "/other")
+        try:
+            thread = threading.Thread(target=trigger)
+            thread.start()
+            thread.join()
+        finally:
+            self.app._request = self.app._mock
+
+        if not self.app._request_ctx:
+            self.assertEqual(state["requests"], [])
+            return
+
+        self.assertEqual(state["requests"], [self.app._mock])
+        self.assertEqual(self.app.request_ctx, None)
 
     def test_locale(self):
         self.app.locales = ("en_us", "pt_pt", "es_es")

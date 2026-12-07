@@ -45,6 +45,7 @@ import tempfile
 
 from . import util
 from . import legacy
+from . import telemetry
 from . import exceptions
 
 
@@ -185,6 +186,11 @@ class ASGIApp(object):
             try:
                 result = self.application_l(environ, start_response, ensure_gen=False)
                 self.set_request_ctx()
+            except Exception as exception:
+                # ends the server span of the request as failed, as the exception
+                # escaped the handling of the request (eg: in serialization)
+                telemetry.end_request(self._request, exception=exception)
+                raise
             finally:
                 self.restore()
 

@@ -34,6 +34,24 @@ import unittest
 
 import appier
 
+try:
+    import opentelemetry.trace
+    import opentelemetry.sdk.trace
+    import opentelemetry.sdk.trace.export
+    import opentelemetry.sdk.trace.export.in_memory_span_exporter
+except ImportError:
+    opentelemetry = None
+
+
+class _TelemetryApp(appier.App):
+    def routes(self):
+        return [("GET", "/cyclic", self.cyclic)]
+
+    def cyclic(self):
+        value = dict()
+        value["self"] = value
+        return value
+
 
 class ASGITest(unittest.TestCase):
     def setUp(self):
@@ -455,6 +473,76 @@ class ASGITest(unittest.TestCase):
             _run_async(_test())
         finally:
             self.app.stop = _original_stop
+
+    def test_asgi_http_failed(self):
+        """
+        The `asgi_http` method should end the server span of the request as
+        failed when an exception escapes the handling of the request (eg: in
+        the serialization of the result), raising it to the server and
+        restoring the context that was current before the request.
+        """
+
+        calls = []
+        app = _TelemetryApp()
+        tracer = appier.telemetry.TRACER
+        exporter = None
+        _original_end_request = appier.telemetry.end_request
+
+        def _end_request(request, exception=None):
+            calls.append(exception)
+            return _original_end_request(request, exception=exception)
+
+        if opentelemetry and appier.telemetry.is_enabled():
+            exporter_m = opentelemetry.sdk.trace.export.in_memory_span_exporter
+            exporter = exporter_m.InMemorySpanExporter()
+            provider = opentelemetry.sdk.trace.TracerProvider()
+            provider.add_span_processor(
+                opentelemetry.sdk.trace.export.SimpleSpanProcessor(exporter)
+            )
+            appier.telemetry.TRACER = provider.get_tracer("appier")
+
+        appier.telemetry.end_request = _end_request
+
+        async def _test():
+            send = _MockSend()
+
+            async def receive():
+                return dict(type="http.request", body=b"", more_body=False)
+
+            scope = dict(
+                type="http",
+                method="GET",
+                path="/cyclic",
+                query_string=b"",
+                http_version="1.1",
+                headers=[],
+            )
+            with self.assertRaises(ValueError):
+                await app.asgi_http(scope, receive, send)
+
+            if exporter:
+                current = opentelemetry.trace.get_current_span()
+                self.assertEqual(current.get_span_context().is_valid, False)
+
+        try:
+            _run_async(_test())
+        finally:
+            appier.telemetry.end_request = _original_end_request
+            appier.telemetry.TRACER = tracer
+            app.unload()
+
+        exceptions = [error.__class__.__name__ for error in calls if error]
+        self.assertEqual(exceptions, ["ValueError"])
+
+        if not exporter:
+            return
+
+        spans = exporter.get_finished_spans()
+        server = [span for span in spans if span.name == "GET /cyclic"][0]
+        self.assertEqual(server.attributes["error.type"], "ValueError")
+        self.assertEqual(
+            server.status.status_code, opentelemetry.trace.StatusCode.ERROR
+        )
 
     def test_build_environ_query_latin1(self):
         """

@@ -36,6 +36,7 @@ import traceback
 import threading
 
 from . import common
+from . import telemetry
 
 BACKGROUND = []
 """ The list containing the various global registered
@@ -75,6 +76,11 @@ class ExecutionThread(threading.Thread):
     """ The lock that control the access to the list of
     work to be executed """
 
+    work_index = 0
+    """ The sequence number of the last work inserted, used
+    to order work with the same target time so that the rest
+    of the work tuple (eg: trace context) is never compared """
+
     def __init__(self):
         """
         Constructor of the class.
@@ -85,6 +91,7 @@ class ExecutionThread(threading.Thread):
         self.daemon = True
         self.work_list = []
         self.work_lock = threading.RLock()
+        self.work_index = 0
 
     def run(self):
         # iterates continuously (executing work)
@@ -116,9 +123,13 @@ class ExecutionThread(threading.Thread):
                     # retrieves the current work tuple to
                     # be used and executes it in case the
                     # time has passed (should be executed)
-                    _time, callable, callback, args, kwargs = self.work_list[0]
+                    _time, _index, callable, callback, args, kwargs, context = (
+                        self.work_list[0]
+                    )
                     if _time < current_time:
-                        execution_list.append((callable, callback, args, kwargs))
+                        execution_list.append(
+                            (callable, callback, args, kwargs, context)
+                        )
                         heapq.heappop(self.work_list)
                     else:
                         break
@@ -129,23 +140,38 @@ class ExecutionThread(threading.Thread):
 
             # iterates over all the "callables" in the execution
             # list to execute their operations
-            for callable, callback, args, kwargs in execution_list:
+            for callable, callback, args, kwargs, context in execution_list:
                 # sets the initial (default) value for the error
                 # variable that controls the result of the execution
                 error = None
 
-                # executes the "callable" and logs the error in case the
-                # execution fails (must be done to log the error) then
-                # sets the error flag with the exception variable
-                try:
-                    callable(*args, **kwargs)
-                except Exception as exception:
-                    error = exception
-                    lines = traceback.format_exc().splitlines()
-                    logger = common.base().get_logger()
-                    logger.warning(str(exception))
-                    for line in lines:
-                        logger.info(line)
+                # executes the "callable" under a span that continues the
+                # trace of the work that inserted it and logs the error in
+                # case the execution fails (must be done to log the error)
+                # then sets the error flag with the exception variable
+                with telemetry.span_callable(callable, context=context) as span:
+                    try:
+                        callable(*args, **kwargs)
+                    except Exception as exception:
+                        error = exception
+                        telemetry.set_error(span, exception)
+                        lines = traceback.format_exc().splitlines()
+                        logger = common.base().get_logger()
+                        logger.warning(str(exception))
+                        for line in lines:
+                            logger.info(line)
+
+                        # triggers the exception event in the application so
+                        # that the failure is reported with its stack trace,
+                        # notice that a failing handler must never stop the
+                        # thread (and with it the rest of the work)
+                        try:
+                            app = common.base().get_app()
+                            app and app.trigger_background("exception", exception)
+                        except Exception as exception_t:
+                            logger.warning(
+                                "Problem triggering exception event: %s" % exception_t
+                            )
 
                 # calls the callback method with the currently set error
                 # in order to notify the runtime about the problem, only
@@ -160,12 +186,27 @@ class ExecutionThread(threading.Thread):
         self.run_flag = False
 
     def insert_work(
-        self, callable, args=[], kwargs={}, target_time=None, callback=None
+        self, callable, args=[], kwargs={}, target_time=None, callback=None, root=False
     ):
         target_time = target_time or time.time()
-        work = (target_time, callable, callback, args, kwargs)
+
+        # captures the current trace context so that the work continues the
+        # trace that inserted it (eg: a request), unless the work is meant to
+        # start a new trace (eg: recurring work, with one trace per run)
+        context = telemetry.get_context(root=root)
+
         self.work_lock.acquire()
         try:
+            self.work_index += 1
+            work = (
+                target_time,
+                self.work_index,
+                callable,
+                callback,
+                args,
+                kwargs,
+                context,
+            )
             heapq.heappush(self.work_list, work)
         finally:
             self.work_lock.release()
@@ -200,7 +241,9 @@ def background(timeout=None):
     return decorator
 
 
-def insert_work(callable, args=[], kwargs={}, target_time=None, callback=None):
+def insert_work(
+    callable, args=[], kwargs={}, target_time=None, callback=None, root=False
+):
     """
     Runs the provided callable (function, method, etc) in a separated
     thread context under submission of a queue system.
@@ -230,10 +273,18 @@ def insert_work(callable, args=[], kwargs={}, target_time=None, callback=None):
     :param callback: The callback function to be called upon finishing the\
     execution of the callable, in case an error (exception) on executing\
     the callback the error is passed as error argument.
+    :type root: bool
+    :param root: If the work should start a new trace instead of continuing\
+    the current one (eg: recurring work, with one trace per run).
     """
 
     background_t.insert_work(
-        callable, args=args, kwargs=kwargs, target_time=target_time, callback=callback
+        callable,
+        args=args,
+        kwargs=kwargs,
+        target_time=target_time,
+        callback=callback,
+        root=root,
     )
 
 
@@ -243,7 +294,12 @@ def interval_work(
     initial = initial or (eval and eval()) or time.time()
     composed = build_composed(callable, initial, interval, eval, callback)
     insert_work(
-        composed, args=args, kwargs=kwargs, target_time=initial, callback=callback
+        composed,
+        args=args,
+        kwargs=kwargs,
+        target_time=initial,
+        callback=callback,
+        root=True,
     )
     return initial
 
@@ -382,10 +438,15 @@ def build_composed(callable, target_time, interval, eval, callback):
                 kwargs=kwargs,
                 target_time=next_time,
                 callback=callback,
+                root=True,
             )
 
         # returns the current result from the original callable to the calling method,
         # this is the expected behavior from the scheduler point of view
         return result
+
+    # sets the original callable as the wrapped one, so that the composed
+    # method is identified by it (eg: in the name of the telemetry span)
+    composed.__wrapped__ = callable
 
     return composed
