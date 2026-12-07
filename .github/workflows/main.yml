@@ -51,34 +51,51 @@ jobs:
       options: >-
         --add-host=host.docker.internal:host-gateway
         --volume /var/run/docker.sock:/var/run/docker.sock
+
     steps:
-      - uses: actions/checkout@v6
-      - run: |
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Start MongoDB
+        if: contains(matrix.adapter, 'mongo')
+        run: |
           apt-get update
           apt-get install -y docker.io
           command -v docker
           docker version
           docker login -u ${{ secrets.DOCKERHUB_USERNAME }} -p ${{ secrets.DOCKERHUB_TOKEN }}
           docker run -d --name mongo -p 27017:27017 ${{ matrix.adapter }}
-        if: contains(matrix.adapter, 'mongo')
-      - run: python --version
-      - run: |
+
+      - name: Show Python version
+        run: python --version
+
+      - name: Install dependencies
+        if: matrix.python-version != '2.7'
+        run: |
           pip install -r requirements.txt
           pip install -r extra.txt
-        if: matrix.python-version != '2.7'
-      - run: |
+
+      - name: Install Python 2 dependencies
+        if: matrix.python-version == '2.7'
+        run: |
           pip install -r requirements.py2.txt
           pip install -r extra.py2.txt
-        if: matrix.python-version == '2.7'
-      - run: |
+
+      - name: Check formatting
+        if: matrix.python-version == '3.14'
+        run: |
           pip install black
           black . --check
-        if: matrix.python-version == '3.14'
-      - run: |
+
+      - name: Run tests
+        run: |
           pip install pytest
           ADAPTER=${{ matrix.adapter }} HTTPBIN=httpbin.bemisc.com pytest
-      - run: ADAPTER=${{ matrix.adapter }} HTTPBIN=httpbin.bemisc.com python setup.py test
+
+      - name: Run setup.py tests
         if: ${{ !contains(fromJson('["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "latest"]'), matrix.python-version) }}
+        run: ADAPTER=${{ matrix.adapter }} HTTPBIN=httpbin.bemisc.com python setup.py test
+
   build-pypy:
     name: Build PyPy
     timeout-minutes: 10
@@ -113,34 +130,51 @@ jobs:
       options: >-
         --add-host=host.docker.internal:host-gateway
         --volume /var/run/docker.sock:/var/run/docker.sock
+
     steps:
-      - uses: actions/checkout@v6
-      - run: |
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Start MongoDB
+        if: contains(matrix.adapter, 'mongo')
+        run: |
           apt-get update
           apt-get install -y docker.io
           command -v docker
           docker version
           docker login -u ${{ secrets.DOCKERHUB_USERNAME }} -p ${{ secrets.DOCKERHUB_TOKEN }}
           docker run -d --name mongo -p 27017:27017 ${{ matrix.adapter }}
-        if: contains(matrix.adapter, 'mongo')
-      - run: pypy --version
-      - run: |
+
+      - name: Show Python version
+        run: pypy --version
+
+      - name: Install dependencies
+        if: matrix.python-version != '2.7'
+        run: |
           pip install -r requirements.txt
           pip install -r extra.txt
-        if: matrix.python-version != '2.7'
-      - run: |
+
+      - name: Install Python 2 dependencies
+        if: matrix.python-version == '2.7'
+        run: |
           pip install -r requirements.py2.txt
           pip install -r extra.py2.txt
-        if: matrix.python-version == '2.7'
-      - run: |
+
+      - name: Check formatting
+        if: matrix.python-version == '3.14'
+        run: |
           pip install black
           black . --check
-        if: matrix.python-version == '3.14'
-      - run: |
+
+      - name: Run tests
+        run: |
           pip install pytest
           ADAPTER=${{ matrix.adapter }} HTTPBIN=httpbin.bemisc.com pytest
-      - run: ADAPTER=${{ matrix.adapter }} HTTPBIN=httpbin.bemisc.com pypy setup.py test
+
+      - name: Run setup.py tests
         if: ${{ !contains(fromJson('["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "latest"]'), matrix.python-version) }}
+        run: ADAPTER=${{ matrix.adapter }} HTTPBIN=httpbin.bemisc.com pypy setup.py test
+
   build-windows:
     name: Build Windows
     timeout-minutes: 10
@@ -159,25 +193,38 @@ jobs:
           "3.14"
         ]
     runs-on: windows-latest
+
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python --version
-      - run: |
+
+      - name: Show Python version
+        run: python --version
+
+      - name: Install dependencies
+        run: |
           pip install -r requirements.txt
           pip install -r extra.txt
-      - run: |
+
+      - name: Check formatting
+        if: matrix.python-version == '3.14'
+        run: |
           pip install black
           black . --check
-        if: matrix.python-version == '3.14'
-      - run: |
+
+      - name: Run tests
+        run: |
           pip install pytest
           pytest
         env:
           ADAPTER: tiny
           HTTPBIN: httpbin.bemisc.com
+
   build-macos:
     name: Build macOS
     timeout-minutes: 10
@@ -192,19 +239,31 @@ jobs:
           "3.14"
         ]
     runs-on: macos-latest
+
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python --version
-      - run: |
+
+      - name: Show Python version
+        run: python --version
+
+      - name: Install dependencies
+        run: |
           pip install -r requirements.txt
           pip install -r extra.txt
-      - run: |
+
+      - name: Check formatting
+        if: matrix.python-version == '3.14'
+        run: |
           pip install black
           black . --check
-        if: matrix.python-version == '3.14'
-      - run: |
+
+      - name: Run tests
+        run: |
           pip install pytest
           ADAPTER=tiny HTTPBIN=httpbin.bemisc.com pytest
