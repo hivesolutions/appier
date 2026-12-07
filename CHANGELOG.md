@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * OpenTelemetry traces for requests, routes, outbound calls and background work, inactive unless OpenTelemetry is installed - [#50](https://github.com/hivesolutions/appier-extras/issues/50)
 * Trace context continued from incoming requests and sent only to the configured hosts in outbound calls - [#50](https://github.com/hivesolutions/appier-extras/issues/50)
 * Event triggered in forked child processes, so that parts can restore their state - [#50](https://github.com/hivesolutions/appier-extras/issues/50)
+* Setting to start a new trace for every request, ignoring the trace of the caller - [#50](https://github.com/hivesolutions/appier-extras/issues/50)
 
 ### Changed
 
