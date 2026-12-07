@@ -3622,6 +3622,29 @@ class App(
     def trigger_bus(self, name, *args, **kwargs):
         self.bus_d.trigger(name, *args, **kwargs)
 
+    def trigger_background(self, name, *args, **kwargs):
+        """
+        Triggers the event with the provided name from a background
+        thread (eg: execution thread or scheduler) with the mock request
+        as the current one, so that the handlers never see the request
+        that is being handled by another thread.
+
+        In case the request context is not available (no support for
+        context variables) the event is not triggered at all, as there's
+        no way to isolate the request of the other threads.
+
+        :type name: String
+        :param name: The name of the event to be triggered.
+        """
+
+        if not self._request_ctx:
+            return
+        token = self._request_ctx.set(self._mock)
+        try:
+            self.trigger(name, *args, **kwargs)
+        finally:
+            self._request_ctx.reset(token)
+
     def get_uptime(self):
         current_date = datetime.datetime.utcnow()
         delta = current_date - (self.start_date if self.start_time else current_date)

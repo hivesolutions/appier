@@ -70,7 +70,8 @@ class ExecutionTest(unittest.TestCase):
 
         self.assertEqual(len(state["errors"]), 2)
         self.assertEqual(isinstance(state["errors"][0], appier.OperationalError), True)
-        self.assertEqual(state["exceptions"], state["errors"])
+        expected = state["errors"] if app._request_ctx else []
+        self.assertEqual(state["exceptions"], expected)
 
     def test_insert_work(self):
         thread = appier.ExecutionThread()

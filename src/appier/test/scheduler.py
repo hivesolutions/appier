@@ -68,6 +68,10 @@ class SchedulerTest(unittest.TestCase):
         finally:
             app.unload()
 
+        if not app._request_ctx:
+            self.assertEqual(state["exceptions"], [])
+            return
+
         self.assertEqual(len(state["exceptions"]), 1)
         self.assertEqual(
             isinstance(state["exceptions"][0], appier.OperationalError), True

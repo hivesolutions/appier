@@ -29,6 +29,7 @@ __license__ = "Apache License, Version 2.0"
 """ The license for the module """
 
 import unittest
+import threading
 
 import appier
 
@@ -73,6 +74,31 @@ class BaseTest(unittest.TestCase):
             self.assertEqual(response.code, 404)
         finally:
             app.unload()
+
+    def test_trigger_background(self):
+        state = dict(requests=[])
+
+        def on_event(*args, **kwargs):
+            state["requests"].append(self.app.request)
+
+        def trigger():
+            self.app.trigger_background("event", "value")
+
+        self.app.bind("event", on_event)
+        self.app._request = appier.Request("GET", "/other")
+        try:
+            thread = threading.Thread(target=trigger)
+            thread.start()
+            thread.join()
+        finally:
+            self.app._request = self.app._mock
+
+        if not self.app._request_ctx:
+            self.assertEqual(state["requests"], [])
+            return
+
+        self.assertEqual(state["requests"], [self.app._mock])
+        self.assertEqual(self.app.request_ctx, None)
 
     def test_locale(self):
         self.app.locales = ("en_us", "pt_pt", "es_es")

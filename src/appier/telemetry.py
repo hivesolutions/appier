@@ -72,14 +72,24 @@ METHODS = (
     "PATCH",
     "POST",
     "PUT",
+    "QUERY",
     "TRACE",
 )
 """ The sequence of HTTP methods known by the semantic conventions,
 any other method is reported as other to avoid high cardinality """
 
+PORT_REGEX = re.compile(r"^[0-9]{1,5}$")
+""" The regular expression used to validate the (ASCII) port of
+the host of a request, as its value comes from the client """
+
 REDACTED = "REDACTED"
 """ The value that replaces the values of the query string of
 the URLs that are set as attributes, as they may contain secrets """
+
+QUERY_KEY_REGEX = re.compile(r"^[A-Za-z0-9_.\-\[\]]+$")
+""" The regular expression of the query string keys that are kept
+in the URLs set as attributes, any other part (eg: without a value
+or encoded) is replaced as a whole, as it may contain a secret """
 
 SENTRY_TRACE_REGEX = re.compile(r"^[ \t]*([0-9a-f]{32})-([0-9a-f]{16})(-[01])?[ \t]*$")
 """ The regular expression used to parse the Sentry trace header
@@ -343,6 +353,14 @@ def span_callable(callable, context=None):
 
     if not opentelemetry:
         return NOOP_SPAN
+
+    # in case the current span is not recorded (sampled out) its children
+    # would not be recorded either, so the span is not even created
+    current = opentelemetry.trace.get_current_span()
+    is_valid = current.get_span_context().is_valid
+    if context == None and is_valid and not current.is_recording():
+        return NOOP_SPAN
+
     name = _name(callable)
     return span(name, attributes={"code.function.name": name}, context=context)
 
@@ -396,7 +414,7 @@ def start_request(request):
     context = _extract(request)
     method = _method(request.method)
     span = start_span(
-        method,
+        _method_name(method),
         kind=KIND_SERVER,
         attributes={
             "http.request.method": method,
@@ -412,7 +430,7 @@ def start_request(request):
     # in case the span is going to be recorded sets the remaining
     # attributes of the request, avoiding their calculus otherwise
     if span.is_recording():
-        host, port = _host(request.get_host())
+        host, port = _host(_server(request))
         span.set_attributes(
             _attributes(
                 {
@@ -466,7 +484,7 @@ def end_request(request, exception=None):
             )
         )
         if route:
-            span.update_name("%s %s" % (method, route))
+            span.update_name("%s %s" % (_method_name(method), route))
 
         # marks the span as failed for an escaped exception or for server
         # errors, as the client errors (4xx) are not considered failures
@@ -493,8 +511,9 @@ def start_client(method, url, headers):
     :type method: String
     :param method: The HTTP method of the outbound request.
     :type url: String
-    :param url: The URL of the outbound request, whose query string
-    values are redacted before being set as an attribute.
+    :param url: The URL of the outbound request, whose path is dropped
+    and whose query string values are redacted before being set as an
+    attribute, as both may contain secrets (eg: tokens).
     :type headers: Dictionary
     :param headers: The headers of the outbound request, where the trace
     context headers are injected (in case the host is a target).
@@ -508,7 +527,7 @@ def start_client(method, url, headers):
     parse = legacy.urlparse(url)
     method_n = _method(method)
     span = start_span(
-        method_n,
+        _method_name(method_n),
         kind=KIND_CLIENT,
         attributes={
             "http.request.method": method_n,
@@ -618,6 +637,11 @@ def _span(name, kind=KIND_INTERNAL, attributes=None, context=None):
 
 
 def _extract(request):
+    # in case the continuation of the trace of the caller is disabled
+    # every request starts a new trace (incoming headers are ignored)
+    if not config.conf("TELEMETRY_CONTINUE", True, cast=bool):
+        return None
+
     # retrieves the W3C trace context headers from the request falling
     # back to the Sentry trace header, converted into a trace parent
     traceparent = request.get_header("Traceparent")
@@ -660,19 +684,42 @@ def _is_target(host):
 
 
 def _url(parse):
-    # builds the URL without the user information and with the values of
-    # the query string redacted, keeping only the names of the parameters
-    # as their values may contain secrets (eg: API keys or tokens)
-    keys = [part.split("=", 1)[0] for part in parse.query.split("&") if part]
-    query_s = "&".join("%s=%s" % (key, REDACTED) for key in keys)
+    # builds the URL without the user information and the path and with
+    # the values of the query string redacted, keeping only the (simple)
+    # names of the parameters, as the rest may contain secrets (eg: API
+    # keys or tokens placed in the path, as done by some clients)
+    parts = [part for part in parse.query.split("&") if part]
+    query_s = "&".join(_query_part(part) for part in parts)
     netloc = parse.hostname or ""
     if ":" in netloc:
         netloc = "[%s]" % netloc
     port = _port(parse)
     if port:
         netloc += ":%d" % port
-    url = "%s://%s%s" % (parse.scheme, netloc, parse.path)
+    url = "%s://%s" % (parse.scheme, netloc)
     return url + "?" + query_s if query_s else url
+
+
+def _query_part(part):
+    key, sep, _value = part.partition("=")
+    if not sep or not QUERY_KEY_REGEX.match(key):
+        return REDACTED
+    return "%s=%s" % (key, REDACTED)
+
+
+def _server(request):
+    # retrieves the host of the request from the headers (as done by
+    # the request itself) falling back to the server values of the
+    # environment, never failing on invalid values (eg: port)
+    host = request.get_header("X-Forwarded-Host") or request.get_header("Host")
+    if host:
+        return host
+    environ = request.environ or dict()
+    name = environ.get("SERVER_NAME", None)
+    port = environ.get("SERVER_PORT", None)
+    if not name:
+        return None
+    return "%s:%s" % (name, port) if port else name
 
 
 def _port(parse):
@@ -693,11 +740,19 @@ def _host(host):
     if not ":" in host:
         return (host, None)
     host, _sep, port = host.rpartition(":")
-    return (host, int(port) if port.isdigit() else None)
+    if not PORT_REGEX.match(port) or int(port) > 65535:
+        return (host, None)
+    return (host, int(port))
 
 
 def _method(method):
     return method if method in METHODS else "_OTHER"
+
+
+def _method_name(method):
+    # the name of the span uses a generic value for the methods that are
+    # not known, as required by the semantic conventions
+    return "HTTP" if method == "_OTHER" else method
 
 
 def _name(callable):

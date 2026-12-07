@@ -92,7 +92,7 @@ class Scheduler(threading.Thread):
                 # notice that a failing handler must never stop the loop
                 try:
                     if self.owner:
-                        self.owner.trigger("exception", exception)
+                        self.owner.trigger_background("exception", exception)
                 except Exception as exception_t:
                     self.logger.warning(
                         "Problem triggering exception event: %s" % exception_t

@@ -167,7 +167,7 @@ class ExecutionThread(threading.Thread):
                         # thread (and with it the rest of the work)
                         try:
                             app = common.base().get_app()
-                            app and app.trigger("exception", exception)
+                            app and app.trigger_background("exception", exception)
                         except Exception as exception_t:
                             logger.warning(
                                 "Problem triggering exception event: %s" % exception_t

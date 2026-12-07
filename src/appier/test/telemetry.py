@@ -53,6 +53,7 @@ except ImportError:
 try:
     import opentelemetry.sdk.trace
     import opentelemetry.sdk.trace.export
+    import opentelemetry.sdk.trace.sampling
     import opentelemetry.sdk.trace.export.in_memory_span_exporter
 
     SDK = True
@@ -326,6 +327,19 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(spans[1].parent.span_id, spans[2].context.span_id)
         self.assertEqual(spans[2].kind, opentelemetry.trace.SpanKind.SERVER)
 
+        sampling = opentelemetry.sdk.trace.sampling
+        provider = opentelemetry.sdk.trace.TracerProvider(sampler=sampling.ALWAYS_OFF)
+        appier.telemetry.TRACER = provider.get_tracer("appier")
+
+        with appier.telemetry.span("parent") as parent:
+            self.assertEqual(parent.is_recording(), False)
+            result = appier.telemetry.span_callable(self.app.hello)
+            self.assertEqual(result, appier.telemetry.NOOP_SPAN)
+
+            context = appier.telemetry.get_context(root=True)
+            result = appier.telemetry.span_callable(self.app.hello, context=context)
+            self.assertNotEqual(result, appier.telemetry.NOOP_SPAN)
+
     def test_span_callable_execution(self):
         self._ensure_exporter()
 
@@ -533,6 +547,35 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(span.attributes["http.request.body.size"], 11)
         self.assertEqual(span.attributes["http.response.body.size"], 11)
 
+        response = self.app.get("/hello/4", headers=[("Host", "example.com:\u00b2")])
+        self.assertEqual(response.code, 200)
+
+        span = self.exporter.get_finished_spans()[9]
+        self.assertEqual(span.attributes["server.address"], "example.com")
+        self.assertEqual("server.port" in span.attributes, False)
+
+        appier.conf_s("TELEMETRY_CONTINUE", "0")
+        try:
+            response = self.app.get(
+                "/hello/5",
+                headers=[("Traceparent", "00-%s-%s-01" % (TRACE_ID, SPAN_ID))],
+            )
+        finally:
+            appier.conf_r("TELEMETRY_CONTINUE")
+        self.assertEqual(response.code, 200)
+
+        span = self.exporter.get_finished_spans()[11]
+        self.assertNotEqual(format(span.context.trace_id, "032x"), TRACE_ID)
+        self.assertEqual(span.parent, None)
+
+        response = self.app.method("PURGE", "/hello/6")
+        self.assertEqual(response.code, 404)
+
+        span = self.exporter.get_finished_spans()[12]
+        self.assertEqual(span.name, "HTTP")
+        self.assertEqual(span.attributes["http.request.method"], "_OTHER")
+        self.assertEqual(span.attributes["http.request.method_original"], "PURGE")
+
     def test_end_request(self):
         response = self.app.get("/fail")
         self.assertEqual(response.code, 500)
@@ -660,7 +703,7 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(span.kind, opentelemetry.trace.SpanKind.CLIENT)
         self.assertEqual(
             span.attributes["url.full"],
-            "https://api.example.com:8443/path?key=REDACTED&page=REDACTED",
+            "https://api.example.com:8443?key=REDACTED&page=REDACTED",
         )
         self.assertEqual(span.attributes["server.address"], "api.example.com")
         self.assertEqual(span.attributes["server.port"], 8443)
@@ -671,10 +714,10 @@ class TelemetryTest(unittest.TestCase):
             % (span.context.trace_id, span.context.span_id, span.context.trace_flags),
         )
         span = spans[3]
-        self.assertEqual(span.name, "_OTHER")
+        self.assertEqual(span.name, "HTTP")
         self.assertEqual(span.attributes["http.request.method_original"], "PURGE")
         span = spans[4]
-        self.assertEqual(span.attributes["url.full"], "http:///path")
+        self.assertEqual(span.attributes["url.full"], "http://")
         self.assertEqual("server.port" in span.attributes, False)
 
     def test_start_client_http(self):
@@ -727,7 +770,7 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(spans[4].attributes["error.type"], "KeyError")
         self.assertEqual(spans[0].name, "GET")
         self.assertEqual(
-            spans[0].attributes["url.full"], "http://api.hive.pt:80/path?key=REDACTED"
+            spans[0].attributes["url.full"], "http://api.hive.pt:80?key=REDACTED"
         )
         self.assertEqual(spans[0].attributes["http.response.status_code"], 201)
         self.assertEqual(spans[1].name, "POST")
@@ -879,9 +922,7 @@ class TelemetryTest(unittest.TestCase):
     def test__url(self):
         parse = appier.legacy.urlparse("https://user:pass@example.com/path?a=1&b&a=2")
         result = appier.telemetry._url(parse)
-        self.assertEqual(
-            result, "https://example.com/path?a=REDACTED&b=REDACTED&a=REDACTED"
-        )
+        self.assertEqual(result, "https://example.com?a=REDACTED&REDACTED&a=REDACTED")
 
         parse = appier.legacy.urlparse("http://example.com:8080")
         result = appier.telemetry._url(parse)
@@ -889,7 +930,39 @@ class TelemetryTest(unittest.TestCase):
 
         parse = appier.legacy.urlparse("http://[::1]:8080/path?a=1")
         result = appier.telemetry._url(parse)
-        self.assertEqual(result, "http://[::1]:8080/path?a=REDACTED")
+        self.assertEqual(result, "http://[::1]:8080?a=REDACTED")
+
+        parse = appier.legacy.urlparse(
+            "https://logs.example.com/inputs/TOKEN/tag/app/?SECRET&token%3Dsecret"
+        )
+        result = appier.telemetry._url(parse)
+        self.assertEqual(result, "https://logs.example.com?REDACTED&REDACTED")
+
+    def test__query_part(self):
+        self.assertEqual(appier.telemetry._query_part("page=1"), "page=REDACTED")
+        self.assertEqual(appier.telemetry._query_part("ids[]="), "ids[]=REDACTED")
+        self.assertEqual(appier.telemetry._query_part("SECRET"), "REDACTED")
+        self.assertEqual(appier.telemetry._query_part("token%3Dsecret"), "REDACTED")
+        self.assertEqual(appier.telemetry._query_part("=secret"), "REDACTED")
+
+    def test__server(self):
+        request = appier.Request(
+            "GET", "/", environ=dict(SERVER_NAME="example.com", SERVER_PORT="")
+        )
+        self.assertEqual(appier.telemetry._server(request), "example.com")
+
+        request = appier.Request(
+            "GET", "/", environ=dict(SERVER_NAME="example.com", SERVER_PORT="abc")
+        )
+        self.assertEqual(appier.telemetry._server(request), "example.com:abc")
+
+        request = appier.Request("GET", "/", environ=dict())
+        self.assertEqual(appier.telemetry._server(request), None)
+
+        request = appier.Request("GET", "/", environ=dict(SERVER_PORT="80"))
+        request.in_headers["Host"] = "host.example.com:8080"
+        request.in_headers["X-Forwarded-Host"] = "proxy.example.com"
+        self.assertEqual(appier.telemetry._server(request), "proxy.example.com")
 
     def test__port(self):
         parse = appier.legacy.urlparse("http://example.com:8080/")
@@ -913,12 +986,29 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(appier.telemetry._host("[::1]:8080"), ("[::1]", 8080))
         self.assertEqual(appier.telemetry._host("[::1]"), ("[::1]", None))
         self.assertEqual(appier.telemetry._host("::1"), ("::1", None))
+        self.assertEqual(
+            appier.telemetry._host("example.com:\u00b2"), ("example.com", None)
+        )
+        self.assertEqual(
+            appier.telemetry._host("example.com:" + "1" * 5000), ("example.com", None)
+        )
+        self.assertEqual(
+            appier.telemetry._host("example.com:65535"), ("example.com", 65535)
+        )
+        self.assertEqual(
+            appier.telemetry._host("example.com:65536"), ("example.com", None)
+        )
 
     def test__method(self):
         self.assertEqual(appier.telemetry._method("GET"), "GET")
         self.assertEqual(appier.telemetry._method("get"), "_OTHER")
         self.assertEqual(appier.telemetry._method("PURGE"), "_OTHER")
+        self.assertEqual(appier.telemetry._method("QUERY"), "QUERY")
         self.assertEqual(appier.telemetry._method(None), "_OTHER")
+
+    def test__method_name(self):
+        self.assertEqual(appier.telemetry._method_name("GET"), "GET")
+        self.assertEqual(appier.telemetry._method_name("_OTHER"), "HTTP")
 
     def test__name(self):
         result = appier.telemetry._name(self.app.hello)
