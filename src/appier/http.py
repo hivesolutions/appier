@@ -739,7 +739,7 @@ def _resolve_legacy(url, method, headers, data, silent, timeout, **kwargs):
     if is_file:
         logger.trace("Reading file data for %s %s", method, url)
         data = data.read()
-    opener = legacy.build_opener(legacy.HTTPHandler)
+    opener = legacy.build_opener(legacy.HTTPHandler, RedirectHandler)
     request = legacy.Request(url, data=data, headers=headers)
     request.get_method = lambda: method
     logger.trace("Legacy %s %s timeout=%s", method, url, timeout)
@@ -775,18 +775,19 @@ def _resolve_requests(url, method, headers, data, silent, timeout, **kwargs):
     registered = "_requests_session" in globals()
     if not registered and reuse:
         logger.trace("Creating requests session with %d connections", connections)
-        _requests_session = requests.Session()
+        _requests_session = _requests_strip(requests.Session())
         adapter = requests.adapters.HTTPAdapter(
             pool_connections=connections, pool_maxsize=connections
         )
         _requests_session.mount("", adapter)
 
     # determines the based object from which the concrete methods
-    # are going to be loaded by inspecting the re-use flag
+    # are going to be loaded by inspecting the re-use flag, notice
+    # that without re-use a single use session is created instead
     if reuse:
         base = _requests_session
     else:
-        base = requests
+        base = _requests_strip(requests.Session())
 
     # converts the string based method value into a lower cased value
     # and then uses it to retrieve the method object method (callable)
@@ -804,7 +805,11 @@ def _resolve_requests(url, method, headers, data, silent, timeout, **kwargs):
         reuse,
         timeout,
     )
-    result = caller(url, headers=headers, data=data, timeout=timeout)
+    try:
+        result = caller(url, headers=headers, data=data, timeout=timeout)
+    finally:
+        if not reuse:
+            base.close()
     response = HTTPResponse(
         data=result.content, code=result.status_code, headers=result.headers
     )
@@ -821,6 +826,20 @@ def _resolve_requests(url, method, headers, data, silent, timeout, **kwargs):
     # returns the final response object to the caller method, this object
     # should comply with the proper upper layers structure
     return response
+
+
+def _requests_strip(session):
+    # wraps the rebuild of the authentication of the session, that is
+    # called for every redirect, so that the trace context headers are
+    # removed whenever a redirect leaves the propagation targets
+    rebuild_auth = session.rebuild_auth
+
+    def _rebuild_auth(prepared_request, response):
+        rebuild_auth(prepared_request, response)
+        telemetry.strip(prepared_request.headers, prepared_request.url)
+
+    session.rebuild_auth = _rebuild_auth
+    return session
 
 
 def _resolve_netius(url, method, headers, data, silent, timeout, **kwargs):
@@ -1379,3 +1398,19 @@ class HTTPResponse(object):
 
     def info(self):
         return self.headers
+
+
+class RedirectHandler(legacy.HTTPRedirectHandler):
+    """
+    Redirect handler for the legacy HTTP client that removes the
+    trace context headers from the redirected requests whose host
+    is not one of the propagation targets.
+    """
+
+    def redirect_request(self, request, *args, **kwargs):
+        request_r = legacy.HTTPRedirectHandler.redirect_request(
+            self, request, *args, **kwargs
+        )
+        if request_r:
+            telemetry.strip(request_r.headers, request_r.get_full_url())
+        return request_r

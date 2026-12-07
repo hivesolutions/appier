@@ -31,6 +31,7 @@ __license__ = "Apache License, Version 2.0"
 import os
 import time
 import functools
+import wsgiref.simple_server
 import calendar
 import datetime
 import threading
@@ -685,6 +686,74 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(
             spans[1].status.status_code, opentelemetry.trace.StatusCode.UNSET
         )
+
+    def test_strip(self):
+        headers = dict(Traceparent="00-%s-%s-01" % (TRACE_ID, SPAN_ID))
+        appier.telemetry.strip(headers, "http://example.com/")
+
+        if not appier.telemetry.is_enabled():
+            self.assertEqual("Traceparent" in headers, True)
+            return
+
+        self.assertEqual(headers, dict())
+
+        appier.telemetry.set_targets(["example.com"])
+
+        headers = dict(traceparent="value", tracestate="state", Accept="*/*")
+        appier.telemetry.strip(headers, "http://api.example.com/")
+        self.assertEqual(
+            headers, dict(traceparent="value", tracestate="state", Accept="*/*")
+        )
+
+        appier.telemetry.strip(headers, "http://other.com/")
+        self.assertEqual(headers, dict(Accept="*/*"))
+
+    def test_strip_redirect(self):
+        self._ensure_exporter()
+
+        state = dict()
+
+        def target(environ, start_response):
+            state[environ["PATH_INFO"]] = environ.get("HTTP_TRACEPARENT")
+            start_response("200 OK", [("Content-Type", "text/plain")])
+            return [b"ok"]
+
+        def redirect(environ, start_response):
+            host = "localhost" if environ["PATH_INFO"] == "/away" else "127.0.0.1"
+            location = "http://%s:%d%s" % (
+                host,
+                server_t.server_port,
+                environ["PATH_INFO"],
+            )
+            start_response("302 Found", [("Location", location)])
+            return [b""]
+
+        server_t = wsgiref.simple_server.make_server("127.0.0.1", 0, target)
+        server_r = wsgiref.simple_server.make_server("127.0.0.1", 0, redirect)
+        for server in (server_t, server_r):
+            thread = threading.Thread(target=server.serve_forever)
+            thread.daemon = True
+            thread.start()
+
+        appier.telemetry.set_targets(["127.0.0.1"])
+        try:
+            for client, reuse in (
+                ("legacy", False),
+                ("requests", False),
+                ("requests", True),
+            ):
+                state.clear()
+                for path in ("/away", "/stay"):
+                    url = "http://127.0.0.1:%d%s" % (server_r.server_port, path)
+                    result = appier.get(url, client=client, reuse=reuse)
+                    self.assertEqual(result, b"ok")
+
+                self.assertEqual(state["/away"], None)
+                self.assertEqual(state["/stay"].startswith("00-"), True)
+        finally:
+            for server in (server_t, server_r):
+                server.shutdown()
+                server.server_close()
 
     def test_resource(self):
         resource = appier.telemetry.resource(self.app)

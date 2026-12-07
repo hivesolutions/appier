@@ -542,6 +542,29 @@ def end_client(span, code=None, exception=None):
     span.end()
 
 
+def strip(headers, url):
+    """
+    Removes the trace context headers from the provided headers in case
+    the host of the URL is not one of the propagation targets, used when
+    an outbound request is redirected (eg: to a third party host).
+
+    :type headers: Dictionary
+    :param headers: The headers of the (redirected) outbound request, from
+    which the trace context headers are removed (case insensitive).
+    :type url: String
+    :param url: The URL of the (redirected) outbound request.
+    """
+
+    if not opentelemetry:
+        return
+    if _is_target(legacy.urlparse(url).hostname):
+        return
+    for name in list(headers.keys()):
+        if not name.lower() in ("traceparent", "tracestate"):
+            continue
+        del headers[name]
+
+
 def resource(owner):
     """
     Builds the resource attributes that identify the provided

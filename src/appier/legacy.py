@@ -243,6 +243,11 @@ else:
     HTTPHandler = urllib2.HTTPHandler
 
 if PYTHON_3:
+    HTTPRedirectHandler = urllib.request.HTTPRedirectHandler
+else:
+    HTTPRedirectHandler = urllib2.HTTPRedirectHandler
+
+if PYTHON_3:
     HTTPError = urllib.error.HTTPError
 else:
     HTTPError = urllib2.HTTPError
