@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-*
+* Failures of background work and scheduler jobs reported to the error handlers, as the request ones already were - [#50](https://github.com/hivesolutions/appier-extras/issues/50)
 
 ### Fixed
 

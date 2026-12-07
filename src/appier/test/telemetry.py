@@ -274,6 +274,55 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(spans[1].parent.span_id, spans[2].context.span_id)
         self.assertEqual(spans[2].kind, opentelemetry.trace.SpanKind.SERVER)
 
+    def test_span_callable_execution(self):
+        self._ensure_exporter()
+
+        state = dict(errors=[])
+        thread = appier.ExecutionThread()
+
+        def stop(error=None):
+            state["errors"].append(error)
+            thread.stop()
+
+        def failure():
+            raise appier.OperationalError(message="failure")
+
+        with appier.telemetry.span("parent") as parent:
+            thread.insert_work(failure, target_time=time.time() - 1, callback=stop)
+        thread.run()
+
+        spans = self.exporter.get_finished_spans()
+        self.assertEqual(len(spans), 2)
+        self.assertEqual(spans[0].name, "parent")
+        self.assertEqual(spans[1].name.split(".")[-1], "failure")
+        self.assertEqual(spans[1].context.trace_id, parent.get_span_context().trace_id)
+        self.assertEqual(spans[1].parent.span_id, parent.get_span_context().span_id)
+        self.assertEqual(
+            spans[1].status.status_code, opentelemetry.trace.StatusCode.ERROR
+        )
+        self.assertEqual(len(state["errors"]), 1)
+
+    def test_span_callable_cron(self):
+        self._ensure_exporter()
+
+        def job():
+            pass
+
+        scheduler = appier.CronScheduler(None)
+        scheduler.schedule(
+            job, "11", now=datetime.datetime(2013, 1, 1, hour=1, minute=1)
+        )
+        scheduler.tick(
+            now_ts=calendar.timegm(
+                datetime.datetime(2013, 1, 1, hour=1, minute=11).utctimetuple()
+            )
+        )
+
+        spans = self.exporter.get_finished_spans()
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(spans[0].name.split(".")[-1], "job")
+        self.assertEqual(spans[0].parent, None)
+
     def test_wrap(self):
         method = lambda: None
 
@@ -304,6 +353,25 @@ class TelemetryTest(unittest.TestCase):
         )
         self.assertEqual(spans[1].name, "appier.test.telemetry.TelemetryApp.hello")
         self.assertEqual(spans[1].parent.span_id, parent.get_span_context().span_id)
+
+    def test_wrap_async(self):
+        self._ensure_exporter()
+
+        response = self.app.get("/async")
+        self.assertEqual(response.code, 200)
+        self.assertEqual(self.app.done.wait(10.0), True)
+
+        for _index in range(100):
+            if len(self.exporter.get_finished_spans()) == 2:
+                break
+            time.sleep(0.05)
+
+        spans = self.exporter.get_finished_spans()
+        names = [span.name for span in spans]
+        server = spans[names.index("GET /async")]
+        work = spans[names.index("appier.test.telemetry.TelemetryApp.hello_async")]
+        self.assertEqual(work.context.trace_id, server.context.trace_id)
+        self.assertEqual(work.parent.span_id, server.context.span_id)
 
     def test_start_request(self):
         response = self.app.get(
@@ -643,6 +711,10 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(
             result, "builtins.len" if not str is bytes else "__builtin__.len"
         )
+
+        composed = appier.execution.build_composed(self.app.hello, 0, 60, None, None)
+        result = appier.telemetry._name(composed)
+        self.assertEqual(result, "appier.test.telemetry.TelemetryApp.hello")
 
         result = appier.telemetry._name(TelemetryJob())
         self.assertEqual(result, "appier.test.telemetry.TelemetryJob")

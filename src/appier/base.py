@@ -2165,6 +2165,10 @@ class App(
         if not self.manager:
             raise exceptions.OperationalError(message="No queue manager defined")
 
+        # wraps the async method so that its execution (in a different thread)
+        # continues the trace of the current request, named after the method
+        async_method = telemetry.wrap(async_method, target=method)
+
         # adds the current async method and request to the queue manager this
         # method will be called latter, notice that the mid is passed to the
         # manager as this is required for a proper insertion of work

@@ -28,6 +28,7 @@ __copyright__ = "Copyright (c) 2008-2024 Hive Solutions Lda."
 __license__ = "Apache License, Version 2.0"
 """ The license for the module """
 
+import time
 import calendar
 import datetime
 import unittest
@@ -36,6 +37,60 @@ import appier
 
 
 class ExecutionTest(unittest.TestCase):
+
+    def test_run(self):
+        state = dict(exceptions=[], errors=[])
+        app = appier.App()
+        thread = appier.ExecutionThread()
+
+        def failure():
+            raise appier.OperationalError(message="failure")
+
+        def callback(error=None):
+            state["errors"].append(error)
+            thread.stop()
+
+        def on_exception(exception, **kwargs):
+            state["exceptions"].append(exception)
+
+        app.bind("exception", on_exception)
+        try:
+            thread.insert_work(failure, target_time=time.time() - 1, callback=callback)
+            thread.run()
+        finally:
+            app.unload()
+
+        self.assertEqual(len(state["errors"]), 1)
+        self.assertEqual(isinstance(state["errors"][0], appier.OperationalError), True)
+        self.assertEqual(state["exceptions"], state["errors"])
+
+    def test_insert_work(self):
+        thread = appier.ExecutionThread()
+        thread.insert_work(len, args=[[]], target_time=1.0)
+
+        target_time, callable, callback, args, kwargs, context = thread.work_list[0]
+        self.assertEqual(target_time, 1.0)
+        self.assertEqual(callable, len)
+        self.assertEqual(callback, None)
+        self.assertEqual(args, [[]])
+        self.assertEqual(kwargs, {})
+        self.assertEqual(context, appier.telemetry.get_context())
+
+        def reinsert():
+            thread.insert_work(len, args=[[]], target_time=time.time() + 3600)
+
+        thread.insert_work(
+            reinsert, target_time=2.0, callback=lambda error=None: thread.stop()
+        )
+        thread.start()
+        thread.join(10.0)
+
+        self.assertEqual(thread.is_alive(), False)
+        self.assertEqual(len(thread.work_list), 1)
+
+        _target_time, callable, _callback, _args, _kwargs, context = thread.work_list[0]
+        self.assertEqual(callable, len)
+        self.assertEqual(context, None)
 
     def test_minutes_eval(self):
         now = datetime.datetime(year=2014, month=1, day=1)
@@ -173,3 +228,12 @@ class ExecutionTest(unittest.TestCase):
         expected_d = datetime.datetime(year=2014, month=1, day=1, hour=4)
         expected_t = calendar.timegm(expected_d.utctimetuple())
         self.assertEqual(result, expected_t)
+
+    def test_build_composed(self):
+        def job():
+            pass
+
+        composed = appier.execution.build_composed(job, 0, 60, None, None)
+
+        self.assertNotEqual(composed, job)
+        self.assertEqual(composed.__wrapped__, job)

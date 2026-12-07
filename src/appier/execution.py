@@ -36,6 +36,7 @@ import traceback
 import threading
 
 from . import common
+from . import telemetry
 
 BACKGROUND = []
 """ The list containing the various global registered
@@ -116,9 +117,11 @@ class ExecutionThread(threading.Thread):
                     # retrieves the current work tuple to
                     # be used and executes it in case the
                     # time has passed (should be executed)
-                    _time, callable, callback, args, kwargs = self.work_list[0]
+                    _time, callable, callback, args, kwargs, context = self.work_list[0]
                     if _time < current_time:
-                        execution_list.append((callable, callback, args, kwargs))
+                        execution_list.append(
+                            (callable, callback, args, kwargs, context)
+                        )
                         heapq.heappop(self.work_list)
                     else:
                         break
@@ -129,23 +132,31 @@ class ExecutionThread(threading.Thread):
 
             # iterates over all the "callables" in the execution
             # list to execute their operations
-            for callable, callback, args, kwargs in execution_list:
+            for callable, callback, args, kwargs, context in execution_list:
                 # sets the initial (default) value for the error
                 # variable that controls the result of the execution
                 error = None
 
-                # executes the "callable" and logs the error in case the
-                # execution fails (must be done to log the error) then
-                # sets the error flag with the exception variable
-                try:
-                    callable(*args, **kwargs)
-                except Exception as exception:
-                    error = exception
-                    lines = traceback.format_exc().splitlines()
-                    logger = common.base().get_logger()
-                    logger.warning(str(exception))
-                    for line in lines:
-                        logger.info(line)
+                # executes the "callable" under a span that continues the
+                # trace of the work that inserted it and logs the error in
+                # case the execution fails (must be done to log the error)
+                # then sets the error flag with the exception variable
+                with telemetry.span_callable(callable, context=context) as span:
+                    try:
+                        callable(*args, **kwargs)
+                    except Exception as exception:
+                        error = exception
+                        telemetry.set_error(span, exception)
+                        lines = traceback.format_exc().splitlines()
+                        logger = common.base().get_logger()
+                        logger.warning(str(exception))
+                        for line in lines:
+                            logger.info(line)
+
+                        # triggers the exception event in the application so
+                        # that the failure is reported with its stack trace
+                        app = common.base().get_app()
+                        app and app.trigger("exception", exception)
 
                 # calls the callback method with the currently set error
                 # in order to notify the runtime about the problem, only
@@ -163,7 +174,14 @@ class ExecutionThread(threading.Thread):
         self, callable, args=[], kwargs={}, target_time=None, callback=None
     ):
         target_time = target_time or time.time()
-        work = (target_time, callable, callback, args, kwargs)
+
+        # captures the current trace context so that the work continues the
+        # trace of the request that inserted it, unless the insertion comes
+        # from this thread (eg: recurring work) that starts a new trace instead
+        is_self = threading.current_thread() == self
+        context = None if is_self else telemetry.get_context()
+
+        work = (target_time, callable, callback, args, kwargs, context)
         self.work_lock.acquire()
         try:
             heapq.heappush(self.work_list, work)
@@ -387,5 +405,9 @@ def build_composed(callable, target_time, interval, eval, callback):
         # returns the current result from the original callable to the calling method,
         # this is the expected behavior from the scheduler point of view
         return result
+
+    # sets the original callable as the wrapped one, so that the composed
+    # method is identified by it (eg: in the name of the telemetry span)
+    composed.__wrapped__ = callable
 
     return composed

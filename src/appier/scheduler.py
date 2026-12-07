@@ -46,6 +46,7 @@ import traceback
 
 from . import config
 from . import legacy
+from . import telemetry
 
 LOOP_TIMEOUT = 60.0
 """ The time value to be used to sleep the main sequence
@@ -85,6 +86,11 @@ class Scheduler(threading.Thread):
                 lines = traceback.format_exc().splitlines()
                 for line in lines:
                     self.logger.warning(line)
+
+                # triggers the exception event in the owner so that the
+                # failure is reported with its stack trace (eg: Sentry)
+                if self.owner:
+                    self.owner.trigger("exception", exception)
             self._condition.acquire()
             self._condition.wait(self.timeout)
             self._condition.release()
@@ -145,7 +151,8 @@ class CronScheduler(Scheduler):
             heapq.heappop(self._tasks)
 
             if task.enabled:
-                task.job()
+                with telemetry.span_callable(task.job):
+                    task.job()
                 heapq.heappush(
                     self._tasks, (task.next_timestamp(now=current_dt()), task)
                 )
