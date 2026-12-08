@@ -640,6 +640,7 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(mock.Person.cast("weight", "-inf"), None)
         self.assertEqual(mock.Person.cast("weight", float("nan")), None)
         self.assertEqual(mock.Person.cast("weight", float("inf")), None)
+        self.assertEqual(mock.Person.cast("weight", "1e309"), None)
         self.assertEqual(mock.Person.cast("weight", "abc"), None)
         self.assertEqual(mock.Person.cast("weight", ""), None)
         self.assertRaises(
@@ -872,3 +873,18 @@ class ModelTest(unittest.TestCase):
         self.assertNotEqual(person_c.model, person.model)
         self.assertEqual(person_c.identifier, 3)
         self.assertEqual(person_c.name, "NameC2")
+
+    def test_operation(self):
+        @appier.operation(name="Weigh", parameters=(("Weight", "weight", float),))
+        def weigh(self, weight):
+            return weight
+
+        operation = weigh._operation
+
+        self.assertEqual(operation.cast(["70.5"]), [70.5])
+        self.assertEqual(operation.cast(["70.5"], keyword=True), dict(weight=70.5))
+        self.assertEqual(operation.cast([""]), [None])
+        self.assertRaises(ValueError, lambda: operation.cast(["nan"]))
+        self.assertRaises(ValueError, lambda: operation.cast(["-inf"]))
+        self.assertRaises(ValueError, lambda: operation.cast(["1e309"]))
+        self.assertRaises(ValueError, lambda: operation.cast(["abc"]))

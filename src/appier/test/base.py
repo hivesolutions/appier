@@ -236,6 +236,7 @@ class BaseTest(unittest.TestCase):
                 weight=["70.5"],
                 weight_nan=["nan"],
                 weight_inf=["inf"],
+                weight_overflow=["1e309"],
                 weight_invalid=["abc"],
                 data_invalid=["{"],
             )
@@ -293,7 +294,7 @@ class BaseTest(unittest.TestCase):
         value = self.app.field("weight", cast=float)
         self.assertEqual(value, 70.5)
 
-        for name in ("weight_nan", "weight_inf", "weight_invalid"):
+        for name in ("weight_nan", "weight_inf", "weight_overflow", "weight_invalid"):
             with self.assertRaises(appier.OperationalError) as context:
                 self.app.field(name, cast=float)
             self.assertEqual(context.exception.code, 400)
