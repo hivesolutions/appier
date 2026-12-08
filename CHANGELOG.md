@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-*
+* Float fields keeping not a number and infinite values instead of treating them as invalid numbers
 
 ## [1.47.0] - 2026-12-07
 

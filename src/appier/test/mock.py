@@ -40,6 +40,8 @@ class Person(appier.Model):
 
     age = appier.field(type=int)
 
+    weight = appier.field(type=float)
+
     info = appier.field(type=dict)
 
     father = appier.field(

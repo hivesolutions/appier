@@ -65,6 +65,7 @@ BUILDERS = {
         else (json.loads(v) if isinstance(v, legacy.UNICODE) else RE([v]))
     ),
     dict: lambda v: json.loads(v) if isinstance(v, legacy.UNICODE) else dict(v),
+    float: lambda v: finite_float(v),
     bool: lambda v: v if isinstance(v, bool) else not v in ("", "0", "false", "False"),
 }
 """ The map associating the various types with the
@@ -3239,6 +3240,25 @@ def type_d(type, default=None):
     if not hasattr(default, "__call__"):
         return default
     return default()
+
+
+def finite_float(value):
+    """
+    Converts the provided value into a float making sure that
+    the resulting number is finite, raising an error for the
+    not a number and infinite values that the float conversion
+    accepts but that are not valid for a numeric field.
+
+    :type value: Object
+    :param value: The value to be converted into a finite float.
+    :rtype: float
+    :return: The finite float value for the provided value.
+    """
+
+    value = float(value)
+    if math.isnan(value) or math.isinf(value):
+        raise ValueError("Value %s is not a finite number" % value)
+    return value
 
 
 def is_unset(value):

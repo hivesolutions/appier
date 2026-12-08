@@ -632,6 +632,31 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(second.info, {})
         self.assertNotEqual(id(first.info), id(second.info))
 
+    def test_cast(self):
+        self.assertEqual(mock.Person.cast("weight", "70.5"), 70.5)
+        self.assertEqual(mock.Person.cast("weight", 70), 70.0)
+        self.assertEqual(mock.Person.cast("weight", "nan"), None)
+        self.assertEqual(mock.Person.cast("weight", "inf"), None)
+        self.assertEqual(mock.Person.cast("weight", "-inf"), None)
+        self.assertEqual(mock.Person.cast("weight", float("nan")), None)
+        self.assertEqual(mock.Person.cast("weight", float("inf")), None)
+        self.assertEqual(mock.Person.cast("weight", "abc"), None)
+        self.assertEqual(mock.Person.cast("weight", ""), None)
+        self.assertRaises(
+            ValueError, lambda: mock.Person.cast("weight", "nan", safe=False)
+        )
+
+        self.assertEqual(mock.Person.cast("age", "20"), 20)
+        self.assertEqual(mock.Person.cast("age", "abc"), None)
+        self.assertEqual(mock.Person.cast("name", "nan"), "nan")
+
+        person = mock.Person.new(model=dict(name="Name", weight="nan"), form=False)
+        self.assertEqual(person.name, "Name")
+        self.assertEqual(person.weight, None)
+
+        person = mock.Person.new(model=dict(name="Name", weight="70.5"), form=False)
+        self.assertEqual(person.weight, 70.5)
+
     def test_wrap(self):
         person = mock.Person.wrap(dict(name="Person"))
         self.assertEqual(person.name, "Person")
