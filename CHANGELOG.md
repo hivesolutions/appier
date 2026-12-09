@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+*
+
+### Fixed
+
+*
+
+## [1.47.2] - 2026-12-09
+
+### Changed
+
 * Eager loading of relations for lists of entities with a single query per related model instead of one query per related entity
 
 ### Fixed
