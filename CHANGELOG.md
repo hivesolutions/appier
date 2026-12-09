@@ -13,11 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-*
+* Eager loading of relations for lists of entities with a single query per related model instead of one query per related entity
 
 ### Fixed
 
-*
+* Counting entities with a filter failing with the TinyDB adapter
+* Filters that accept a list of values matching no entities with the TinyDB adapter
 
 ## [1.47.1] - 2026-12-09
 

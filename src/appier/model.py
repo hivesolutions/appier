@@ -647,8 +647,7 @@ class Model(legacy.with_meta(meta.Ordered, observer.Observable, *EXTRA_CLS)):
             if hasattr(collection, "count_documents"):
                 result = collection.count_documents(kwargs)
             else:
-                result = collection.find(kwargs)
-                result = result.count()
+                result = collection.count(kwargs)
         else:
             if hasattr(collection, "count_documents"):
                 result = collection.count_documents()
@@ -1819,9 +1818,13 @@ class Model(legacy.with_meta(meta.Ordered, observer.Observable, *EXTRA_CLS)):
         Should be able to handle both instance and map associated eager
         loading relations.
 
+        The relations are resolved part by part for all the models at
+        once, so that the number of data source accesses depends on the
+        number of relations and not on the number of models.
+
         :type model: Dictionary
-        :param model: The model map to be used as reference for the eager
-        loading of relations.
+        :param model: The model map (or sequence of model maps) to be used
+        as reference for the eager loading of relations.
         :type names: List
         :param names: The list of dot separated name paths to "guide" the
         loading of relations (references).
@@ -1829,27 +1832,29 @@ class Model(legacy.with_meta(meta.Ordered, observer.Observable, *EXTRA_CLS)):
         :return: The resulting model with the required relations loaded.
         """
 
-        # verifies if the provided model instance is a sequence and if
-        # that's the case runs the recursive eager loading of names and
-        # returns the resulting sequence to the caller method
+        # normalizes the provided model into a sequence of models so that
+        # both the single model and the sequence of models are eager loaded
+        # using the same (batched) resolution process
         is_list = isinstance(model, (list, tuple))
-        if is_list:
-            return [cls._eager(_model, names, *args, **kwargs) for _model in model]
+        models = model if is_list else [model]
 
         # iterates over the complete set of names that are meant to be
-        # eager loaded from the model and runs the "resolution" process
-        # for each of them so that they are properly eager loaded
+        # eager loaded from the models and runs the "resolution" process
+        # for each of them, loading the references of each part for all
+        # the models at once before resolving them one by one
         for name in names:
-            _model = model
+            _models = models
             for part in name.split("."):
-                is_sequence = isinstance(_model, (list, tuple))
-                if is_sequence:
-                    _model = [
-                        cls._res(value, part, *args, **kwargs) for value in _model
-                    ]
-                else:
-                    _model = cls._res(_model, part, *args, **kwargs)
-                if not _model:
+                cls._res_batch(_models, part, *args, **kwargs)
+                values = []
+                for _model in _models:
+                    value = cls._res(_model, part, *args, **kwargs)
+                    if isinstance(value, (list, tuple)):
+                        values.extend(value)
+                    elif value:
+                        values.append(value)
+                _models = values
+                if not _models:
                     break
 
         # returns the resulting model to the caller method, most of the
@@ -1908,6 +1913,67 @@ class Model(legacy.with_meta(meta.Ordered, observer.Observable, *EXTRA_CLS)):
         # returns the "final" (possibly resolved) value to the caller method
         # ready to be used for possible merging processes
         return value
+
+    @classmethod
+    def _res_batch(cls, models, part, *args, **kwargs):
+        """
+        Resolves at once the references of a specific part for the
+        complete set of models, loading the referenced entities with
+        a single data source access per target model (using the `$in`
+        operator) instead of one access per reference.
+
+        The loaded entities are set in the references so that their
+        later resolution re-uses them, references whose entity is not
+        loaded by this method are resolved as usual.
+
+        :type models: List
+        :param models: The sequence of model maps (or instances) for which
+        the references of the part are going to be resolved.
+        :type part: String
+        :param part: The name of the models' part to be resolved.
+        """
+
+        # gathers the references of the part that are still to be resolved
+        # grouping them by their target model and key (join) name, so that
+        # each group is loaded using a single data source access
+        groups = dict()
+        for model in models:
+            if not model:
+                continue
+            value = model[part]
+            if isinstance(value, typesf.References):
+                references = value.objects
+            elif isinstance(value, typesf.Reference):
+                references = [value]
+            else:
+                continue
+            for reference in references:
+                if not reference or reference.is_resolved():
+                    continue
+                group = groups.setdefault((reference._target, reference._name), [])
+                group.append(reference)
+
+        # loads the entities of each group (with the same options used by
+        # the resolution of a single reference) and sets each of them in
+        # the references that point to it, notice that the references that
+        # point to the same entity end up sharing the same loaded entity
+        for (target, name), references in legacy.iteritems(groups):
+            ids = [target.cast(name, reference.id) for reference in references]
+            _kwargs = dict(kwargs)
+            _kwargs[name] = {"$in": list(set(ids))}
+            _kwargs["eager_l"] = True
+            _kwargs["resolve_a"] = False
+            entities = target.find(*args, **_kwargs)
+            entities_m = dict()
+            for entity in entities:
+                if not name in entity:
+                    continue
+                entities_m.setdefault(entity[name], entity)
+            for reference, id in zip(references, ids):
+                entity = entities_m.get(id, None)
+                if not entity:
+                    continue
+                reference._object = entity
 
     @classmethod
     def _res_cls(cls, name):
