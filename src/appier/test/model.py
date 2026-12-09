@@ -621,6 +621,115 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(person.father.car.is_resolved(), True)
         self.assertEqual(person.father.car.name, "CarFather")
 
+    def test_eager_batch(self):
+        cat_friend = mock.Cat()
+        cat_friend.name = "NameCatFriend"
+        cat_friend.save()
+
+        cat = mock.Cat()
+        cat.name = "NameCat"
+        cat.friend = cat_friend
+        cat.save()
+
+        cat_other = mock.Cat()
+        cat_other.name = "NameCatOther"
+        cat_other.friend = cat_friend
+        cat_other.save()
+
+        garage = mock.Garage()
+        garage.name = "Garage"
+        garage.save()
+
+        car = mock.Car()
+        car.name = "Car"
+        car.garage = garage
+        car.save()
+
+        for index in range(3):
+            person = mock.Person()
+            person.name = "Name%d" % index
+            person.car = car
+            person.cats = [cat, cat_other]
+            person.save()
+
+        person = mock.Person()
+        person.name = "NameEmpty"
+        person.save()
+
+        operations = []
+
+        def log(self, operation, *args, **kwargs):
+            operations.append((self.name, operation))
+
+        _log = appier.data.Collection.log
+        appier.data.Collection.log = log
+
+        try:
+            persons = mock.Person.find(
+                eager=("cats.friend",), map=True, sort=[("identifier", 1)]
+            )
+
+            self.assertEqual(len(operations), 3)
+            self.assertEqual(len(persons), 4)
+            self.assertEqual(persons[0]["cats"][0]["name"], "NameCat")
+            self.assertEqual(persons[0]["cats"][0]["friend"]["name"], "NameCatFriend")
+            self.assertEqual(persons[2]["cats"][1]["name"], "NameCatOther")
+            self.assertEqual(persons[2]["cats"][1]["friend"]["name"], "NameCatFriend")
+            self.assertEqual(persons[2]["car"], car.identifier)
+            self.assertEqual(persons[3]["cats"], [])
+
+            del operations[:]
+
+            persons = mock.Person.find(eager=("cats", "car"), sort=[("identifier", 1)])
+
+            self.assertEqual(len(operations), 4)
+            self.assertEqual(persons[0].cats[0].is_resolved(), True)
+            self.assertEqual(persons[0].cats[0].name, "NameCat")
+            self.assertEqual(persons[0].cats[0].friend.is_resolved(), False)
+            self.assertEqual(persons[2].cats[1].is_resolved(), True)
+            self.assertEqual(persons[2].cats[1].name, "NameCatOther")
+            self.assertEqual(persons[2].car.is_resolved(), True)
+            self.assertEqual(persons[2].car.name, "Car")
+            self.assertEqual(persons[2].car.garage.is_resolved(), True)
+            self.assertEqual(persons[2].car.garage.name, "Garage")
+            self.assertEqual(len(operations), 4)
+
+            del operations[:]
+
+            person = mock.Person.get(name="Name0", eager=("cats",))
+
+            self.assertEqual(len(operations), 2)
+            self.assertEqual(person.cats[0].is_resolved(), True)
+            self.assertEqual(person.cats[0].name, "NameCat")
+            self.assertEqual(person.cats[1].is_resolved(), True)
+            self.assertEqual(person.cats[1].name, "NameCatOther")
+
+            del operations[:]
+
+            persons = mock.Person.find(
+                eager=("cats", "cats.friend"), sort=[("identifier", 1)]
+            )
+
+            self.assertEqual(len(operations), 3)
+            self.assertEqual(persons[1].cats[0].friend.is_resolved(), True)
+            self.assertEqual(persons[1].cats[0].friend.name, "NameCatFriend")
+
+            cat_other.delete()
+            del operations[:]
+
+            persons = mock.Person.find(
+                eager=("cats.friend",), map=True, sort=[("identifier", 1)]
+            )
+
+            self.assertEqual(len(operations), 6)
+            self.assertEqual(persons[0]["cats"][0]["name"], "NameCat")
+            self.assertEqual(persons[0]["cats"][0]["friend"]["name"], "NameCatFriend")
+            self.assertEqual(persons[0]["cats"][1], None)
+            self.assertEqual(persons[2]["cats"][0]["name"], "NameCat")
+            self.assertEqual(persons[2]["cats"][1], None)
+        finally:
+            appier.data.Collection.log = _log
+
     def test_unresolvable(self):
         person = mock.Person()
         person.name = "Name"
