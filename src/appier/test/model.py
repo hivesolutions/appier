@@ -88,6 +88,42 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0].age, 1)
 
+    def test_find_in(self):
+        cat = mock.Cat()
+        cat.name = "NameCat"
+        cat.save()
+
+        person = mock.Person()
+        person.age = 1
+        person.name = "Name"
+        person.cats = [cat]
+        person.save()
+
+        person = mock.Person()
+        person.age = 2
+        person.name = "OtherName"
+        person.save()
+
+        result = mock.Person.find(age={"$in": [1, 3]})
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].name, "Name")
+
+        result = mock.Person.find(age={"$in": [1, 2]}, sort=[("age", 1)])
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0].name, "Name")
+        self.assertEqual(result[1].name, "OtherName")
+
+        result = mock.Person.find(age={"$in": [1, 2]}, name="OtherName")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].age, 2)
+
+        result = mock.Person.find(age={"$in": []})
+        self.assertEqual(len(result), 0)
+
+        result = mock.Person.find(cats={"$in": [cat.identifier]})
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].name, "Name")
+
     def test_count(self):
         result = mock.Person.count()
         self.assertEqual(result, 0)

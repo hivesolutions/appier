@@ -425,9 +425,20 @@ class TinyCollection(Collection):
             if name.startswith("$"):
                 continue
             query = tinydb.Query()
-            _condition = getattr(query, name).__eq__(value)
+            if isinstance(value, dict) and "$in" in value:
+                _condition = getattr(query, name).test(self._in, tuple(value["$in"]))
+            else:
+                _condition = getattr(query, name).__eq__(value)
             condition &= _condition
         return condition
+
+    def _in(self, value, values):
+        # in case the value is a sequence (array field) the test
+        # passes if any of its items is in the values, following
+        # the semantics of the `$in` operator of MongoDB
+        if isinstance(value, (list, tuple)):
+            return any(item in values for item in value)
+        return value in values
 
     def _to_results(self, results, kwargs, build=True):
         sort = kwargs.get("sort", [])

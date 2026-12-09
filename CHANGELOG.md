@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-*
+* Filters that accept a list of values matching no entities with the TinyDB adapter
 
 ## [1.47.1] - 2026-12-09
 
