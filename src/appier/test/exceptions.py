@@ -61,3 +61,43 @@ class ExceptionsTest(unittest.TestCase):
         errors_s = error.errors_s()
 
         self.assertEqual(errors_s, appier.legacy.u("name => Olá Mundo"))
+
+    def test_http_error_read_json(self):
+        reads = []
+
+        def read():
+            reads.append(True)
+            return b'{"name": "Ol\xc3\xa1", "code": 404}'
+
+        error = appier.HTTPError(appier.MockObject(read=read), code=404, extended=False)
+        self.assertEqual(error.read_json(), dict(name=appier.legacy.u("Olá"), code=404))
+        self.assertEqual(error.read_json(), dict(name=appier.legacy.u("Olá"), code=404))
+        self.assertEqual(len(reads), 1)
+
+        error = appier.HTTPError(
+            appier.MockObject(read=lambda: appier.legacy.u('["first", "second"]')),
+            code=404,
+            extended=False,
+        )
+        self.assertEqual(error.read_json(), ["first", "second"])
+
+        for data in (
+            b"<html><body>404 page not found</body></html>",
+            b"<html><body>caf\xe9</body></html>",
+            b"",
+            None,
+        ):
+            error = appier.HTTPError(
+                appier.MockObject(read=lambda: data), code=404, extended=False
+            )
+            self.assertEqual(error.read_json(), None)
+
+        def fail():
+            raise IOError("Connection closed")
+
+        error = appier.HTTPError(appier.MockObject(read=fail), code=502, extended=False)
+        self.assertEqual(error.read_json(), None)
+        self.assertRaises(IOError, error.read)
+
+        error = appier.HTTPError(None, code=500, extended=False)
+        self.assertEqual(error.read_json(), None)

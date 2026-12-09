@@ -397,11 +397,15 @@ class HTTPError(BaseInternalError):
         return self._data
 
     def read_json(self, error=None):
+        # reads the data of the error and loads it as JSON, returning an
+        # invalid value whenever that's not possible (eg: the data can't be
+        # read, it's not valid UTF-8 or it's not JSON), so that reading the
+        # error never raises an error of its own
         error = error or self.error
-        data = self.read(error=error)
-        if legacy.is_bytes(data):
-            data = data.decode("utf-8")
         try:
+            data = self.read(error=error)
+            if legacy.is_bytes(data):
+                data = data.decode("utf-8")
             data_j = json.loads(data)
         except Exception:
             data_j = None
