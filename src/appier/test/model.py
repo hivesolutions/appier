@@ -136,6 +136,15 @@ class ModelTest(unittest.TestCase):
         result = mock.Person.count()
         self.assertEqual(result, 1)
 
+        result = mock.Person.count(age=1)
+        self.assertEqual(result, 1)
+
+        result = mock.Person.count(age=2)
+        self.assertEqual(result, 0)
+
+        result = mock.Person.count(age={"$in": [1, 2]})
+        self.assertEqual(result, 1)
+
     def test_count_find(self):
         adapter = appier.get_adapter()
         if not adapter.name in ("mongo",):

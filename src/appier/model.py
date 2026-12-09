@@ -647,8 +647,7 @@ class Model(legacy.with_meta(meta.Ordered, observer.Observable, *EXTRA_CLS)):
             if hasattr(collection, "count_documents"):
                 result = collection.count_documents(kwargs)
             else:
-                result = collection.find(kwargs)
-                result = result.count()
+                result = collection.count(kwargs)
         else:
             if hasattr(collection, "count_documents"):
                 result = collection.count_documents()
