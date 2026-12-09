@@ -290,6 +290,7 @@ CASTERS = {
     ],
     bool: lambda v: v if isinstance(v, bool) else not v in ("", "0", "false", "False"),
     dict: lambda v: json.loads(v) if legacy.is_string(v) else dict(v),
+    float: model.finite_float,
 }
 """ The map associating the various data types with a proper custom
 caster to be used for special data types (more complex) under some
@@ -3508,7 +3509,7 @@ class App(
             try:
                 value = cast(value)
             except ValueError:
-                cast_s = cast_o if legacy.is_string(cast_o) else cast.__name__
+                cast_s = cast_o if legacy.is_string(cast_o) else cast_o.__name__
                 raise exceptions.OperationalError(
                     message=message
                     or "Field '%s' not compatible with type '%s'" % (name, cast_s),

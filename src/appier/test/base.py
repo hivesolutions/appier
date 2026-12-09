@@ -233,6 +233,12 @@ class BaseTest(unittest.TestCase):
                 invalid_email=["john"],
                 valid_length=["1234"],
                 invalid_length=["12345"],
+                weight=["70.5"],
+                weight_nan=["nan"],
+                weight_inf=["inf"],
+                weight_overflow=["1e309"],
+                weight_invalid=["abc"],
+                data_invalid=["{"],
             )
         )
         self.app._request = request
@@ -283,6 +289,32 @@ class BaseTest(unittest.TestCase):
                 not_empty=True,
                 validation=((appier.string_lt, 5),),
             ),
+        )
+
+        value = self.app.field("weight", cast=float)
+        self.assertEqual(value, 70.5)
+
+        for name in ("weight_nan", "weight_inf", "weight_overflow", "weight_invalid"):
+            with self.assertRaises(appier.OperationalError) as context:
+                self.app.field(name, cast=float)
+            self.assertEqual(context.exception.code, 400)
+            self.assertEqual(
+                context.exception.message,
+                "Field '%s' not compatible with type 'float'" % name,
+            )
+
+        with self.assertRaises(appier.OperationalError) as context:
+            self.app.field("weight_invalid", cast=int)
+        self.assertEqual(
+            context.exception.message,
+            "Field 'weight_invalid' not compatible with type 'int'",
+        )
+
+        with self.assertRaises(appier.OperationalError) as context:
+            self.app.field("data_invalid", cast=dict)
+        self.assertEqual(
+            context.exception.message,
+            "Field 'data_invalid' not compatible with type 'dict'",
         )
 
     def test_slugify(self):
