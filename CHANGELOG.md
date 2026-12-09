@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+*
+
+## [1.47.1] - 2026-12-09
+
+### Fixed
+
 * Float fields keeping not a number and infinite values instead of treating them as invalid numbers
 * Request values read as floats accepting not a number and infinite values instead of rejecting them as invalid
 * Errors for request values that cannot be read as a dictionary naming an internal function instead of the expected type
