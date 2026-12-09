@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+*
+
+## [1.47.3] - 2026-12-09
+
+### Fixed
+
 * Reading the JSON of an HTTP error failing when its body can't be read or is not valid UTF-8, instead of giving no JSON
 
 ## [1.47.2] - 2026-12-09
