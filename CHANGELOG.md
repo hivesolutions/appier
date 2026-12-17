@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+*
+
+### Fixed
+
+*
+
+## [1.47.4] - 2026-12-17
+
+### Changed
+
 * Expanded the telemetry guide with the spans, errors, trace context propagation and manual instrumentation
 
 ### Fixed
