@@ -371,9 +371,9 @@ class BaseTest(unittest.TestCase):
         self.assertEqual(type(result), str)
         self.assertEqual(result, "creme-brulee-1a-edicao-no-5")
 
-        result = self.app.slugify_slugier("Straße Łódź España Þór")
+        result = self.app.slugify_slugier("Straße Łódź España Þór Ștefan Țară")
         self.assertEqual(type(result), str)
-        self.assertEqual(result, "strasse-lodz-espana-thor")
+        self.assertEqual(result, "strasse-lodz-espana-thor-stefan-tara")
 
         for index in range(0xC0, 0x180):
             result = self.app.slugify_slugier(appier.legacy.unichr(index))
