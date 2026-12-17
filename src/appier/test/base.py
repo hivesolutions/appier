@@ -363,6 +363,23 @@ class BaseTest(unittest.TestCase):
         self.assertEqual(type(result), str)
         self.assertEqual(result, "ola-mundo")
 
+        result = self.app.slugify_slugier("Relógio Skagen Aaren Kulør")
+        self.assertEqual(type(result), str)
+        self.assertEqual(result, "relogio-skagen-aaren-kulor")
+
+        result = self.app.slugify_slugier("Crème Brûlée 1ª Edição Nº 5")
+        self.assertEqual(type(result), str)
+        self.assertEqual(result, "creme-brulee-1a-edicao-no-5")
+
+        result = self.app.slugify_slugier("Straße Łódź España Þór Ștefan Țară")
+        self.assertEqual(type(result), str)
+        self.assertEqual(result, "strasse-lodz-espana-thor-stefan-tara")
+
+        for index in range(0xC0, 0x180):
+            result = self.app.slugify_slugier(appier.legacy.unichr(index))
+            self.assertEqual(type(result), str)
+            self.assertNotIn("%", result)
+
         result = self.app.slugify_slugier("你好世界")
         self.assertEqual(type(result), str)
         self.assertEqual(result, "%e4%bd%a0%e5%a5%bd%e4%b8%96%e7%95%8c")
