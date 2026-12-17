@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-*
+* Names with letters such as ø, è, ñ or ß creating slugs with encoded characters instead of plain letters - [#294](https://github.com/hivesolutions/ustore-neo/issues/294)
 
 ## [1.47.3] - 2026-12-09
 
