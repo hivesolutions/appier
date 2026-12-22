@@ -21,6 +21,7 @@ jobs:
           "3.12",
           "3.13",
           "3.14",
+          "3.15",
           latest
         ]
         adapter: ["tiny", "mongo:6", "mongo:7", "mongo:8"]
@@ -82,7 +83,7 @@ jobs:
           pip install -r extra.py2.txt
 
       - name: Check formatting
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.15'
         run: |
           pip install black
           black . --check
@@ -93,7 +94,7 @@ jobs:
           ADAPTER=${{ matrix.adapter }} HTTPBIN=httpbin.bemisc.com pytest
 
       - name: Run setup.py tests
-        if: ${{ !contains(fromJson('["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "latest"]'), matrix.python-version) }}
+        if: ${{ !contains(fromJson('["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15", "latest"]'), matrix.python-version) }}
         run: ADAPTER=${{ matrix.adapter }} HTTPBIN=httpbin.bemisc.com python setup.py test
 
   build-pypy:
@@ -161,7 +162,7 @@ jobs:
           pip install -r extra.py2.txt
 
       - name: Check formatting
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.15'
         run: |
           pip install black
           black . --check
@@ -172,7 +173,7 @@ jobs:
           ADAPTER=${{ matrix.adapter }} HTTPBIN=httpbin.bemisc.com pytest
 
       - name: Run setup.py tests
-        if: ${{ !contains(fromJson('["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "latest"]'), matrix.python-version) }}
+        if: ${{ !contains(fromJson('["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15", "latest"]'), matrix.python-version) }}
         run: ADAPTER=${{ matrix.adapter }} HTTPBIN=httpbin.bemisc.com pypy setup.py test
 
   build-windows:
@@ -190,7 +191,8 @@ jobs:
           "3.11",
           "3.12",
           "3.13",
-          "3.14"
+          "3.14",
+          "3.15"
         ]
     runs-on: windows-latest
 
@@ -212,7 +214,7 @@ jobs:
           pip install -r extra.txt
 
       - name: Check formatting
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.15'
         run: |
           pip install black
           black . --check
@@ -236,7 +238,8 @@ jobs:
           "3.11",
           "3.12",
           "3.13",
-          "3.14"
+          "3.14",
+          "3.15"
         ]
     runs-on: macos-latest
 
@@ -258,7 +261,7 @@ jobs:
           pip install -r extra.txt
 
       - name: Check formatting
-        if: matrix.python-version == '3.14'
+        if: matrix.python-version == '3.15'
         run: |
           pip install black
           black . --check
